@@ -1,0 +1,46 @@
+# 이 저장소에는 앱을 돌리는 데 필요한 소스만 둔다.
+
+# 설계·조사 문서, 개발용 도구 설정
+docs/
+.claude/
+
+# 초기 실험물과 그때 받은 데이터(텔레그램 세션 파일 포함)
+spike/.session/
+spike/out/
+spike/interests.yaml
+
+# 사용자 데이터가 될 수 있는 것
+*.session
+*.session-journal
+*.db
+*.db-wal
+*.db-shm
+*.bak
+mcp-calls.jsonl*
+mcp-changes.jsonl*
+.env
+.env.*
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Node, 빌드 산출물
+node_modules/
+desktop/renderer/dist/
+desktop/build/python/
+desktop/build-cache/
+desktop/dist-installer/
+
+# 이 PC 경로가 든 샌드박스 설정(예시 파일만 올린다)
+packaging/pfa-sandbox.wsb
+
+# OS·편집기
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

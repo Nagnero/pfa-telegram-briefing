@@ -1,0 +1,108 @@
+{
+  "name": "pfa-desktop",
+  "productName": "PFA",
+  "version": "0.2.0",
+  "private": true,
+  "description": "PFA desktop shell: shows the React renderer (renderer/dist) and talks to the Python core over pipes (no local server).",
+  "main": "main.js",
+  "scripts": {
+    "build": "vite build --config renderer/vite.config.mts",
+    "watch": "vite build --watch --config renderer/vite.config.mts",
+    "typecheck": "tsc --noEmit -p renderer/tsconfig.json",
+    "start": "npm run build && electron .",
+    "test": "npm run test:node && npm run test:ui",
+    "test:node": "node --test test/bridge-client.test.js test/static-files.test.js test/shortcuts.test.js test/open-arg.test.js test/e2e-lib.test.js test/locate.test.js",
+    "test:ui": "vitest run --config renderer/vite.config.mts",
+    "test:e2e": "npm run build && node test/e2e/app.e2e.js",
+    "e2e:doctor": "node test/e2e/doctor.js",
+    "prepare:python": "node scripts/prepare-python.js",
+    "pack": "npm run build && node scripts/prepare-python.js && electron-builder --win --x64 --dir",
+    "dist": "npm run build && node scripts/prepare-python.js && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@tanstack/react-query": "5.108.4",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "39.8.10",
+    "electron-builder": "26.18.1",
+    "jsdom": "29.1.1",
+    "playwright": "1.56.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  },
+  "author": "PFA",
+  "build": {
+    "appId": "app.pfa.desktop",
+    "productName": "PFA",
+    "copyright": "PFA",
+    "directories": {
+      "output": "dist-installer",
+      "buildResources": "build"
+    },
+    "artifactName": "PFA-Setup-${version}.${ext}",
+    "files": [
+      "main.js",
+      "bridge-client.js",
+      "open-arg.js",
+      "preload.js",
+      "shortcuts.js",
+      "static-files.js",
+      "locate.js",
+      "package.json",
+      "renderer/dist/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "build/python",
+        "to": "python",
+        "filter": [
+          "**/*",
+          "!.pfa-bundle-stamp"
+        ]
+      },
+      {
+        "from": "../core",
+        "to": "pfa/core",
+        "filter": [
+          "pfa/**/*.py",
+          "!**/__pycache__/**"
+        ]
+      },
+      {
+        "from": "../backend",
+        "to": "pfa/backend",
+        "filter": [
+          "*.py"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "include": "build/installer.nsh"
+    }
+  }
+}

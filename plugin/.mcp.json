@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pfa": {
+      "command": "cmd",
+      "args": ["/d", "/c", "${CLAUDE_PLUGIN_ROOT}/bin/pfa-mcp.cmd"]
+    }
+  }
+}

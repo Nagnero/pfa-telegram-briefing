@@ -1,0 +1,14 @@
+﻿<!-- Windows 샌드박스 설정 예시: 설치 파일이 있는 폴더를 읽기 전용으로 연결한다.
+     이 파일을 pfa-sandbox.wsb 로 복사하고 HostFolder 를 설치 파일이 있는 폴더(desktop\dist-installer)의 실제 경로로 바꾼다.
+     Windows 기능 "Windows 샌드박스"를 켜야 한다(Pro·Enterprise). 복사한 파일을 더블클릭하면 샌드박스가 열린다. -->
+<Configuration>
+  <VGpu>Default</VGpu>
+  <Networking>Default</Networking>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>C:\path\to\PFA\desktop\dist-installer</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\PFA-installer</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+</Configuration>

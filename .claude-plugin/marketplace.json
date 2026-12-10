@@ -1,0 +1,12 @@
+{
+  "name": "pfa",
+  "owner": { "name": "Nagnero" },
+  "description": "PFA: 구독한 텔레그램 경제 채널을 이 PC 에 모아 아침 브리핑을 만드는 개인용 앱과, Claude 가 그것을 도구로 쓰는 연결",
+  "plugins": [
+    {
+      "name": "pfa",
+      "source": "./plugin",
+      "description": "PFA 설치·설정 안내와 PFA 도구(브리핑 읽기·요약 저장·글 검색·관심 종목 설정). Windows 전용"
+    }
+  ]
+}
