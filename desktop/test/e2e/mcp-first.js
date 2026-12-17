@@ -98,14 +98,14 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
     check('mcpfirst.ai-step-mcp-enables-next', (await win.innerText('.ob-foot')).trim() === '계속' && !(await win.isDisabled('#ai-next')));
     await sleep(600);
     check('mcpfirst.ai-step-task-registered-same-save', (await api(win, 'GET', '/api/settings/summarizer')).data.value === 'mcp' && !!tasks()['PFA-collector'], tasks());
-    // ── Claude 연결: 요약 담당 줄 아래 두 줄. 연결 → .mcpb 만 만들어 연다(시험에서는 가짜 열기). 예약 작업 폴더는 사용자가 고른 뒤에만 생긴다 ──
+    // ── 요약 담당 줄 아래 두 줄(예약 작업 폴더·Claude 데스크톱 채팅 연결). 설치 창 열기 → .mcpb 만 만들어 연다(시험에서는 가짜 열기). 예약 작업 폴더는 고른 뒤에만 생긴다 ──
     await win.waitForFunction(() => document.querySelector('#connect-state')?.innerText === '안 함', null, { timeout: 15_000 });
     const crow = await win.evaluate(() => Array.from(document.querySelectorAll('.ob-main .srow .l b')).map((b) => b.textContent).slice(0, 3));
-    check('mcpfirst.connect-rows-under-summarizer-in-ai-step', crow.join() === '요약 담당,Claude 연결,예약 작업 폴더'
+    check('mcpfirst.connect-rows-under-summarizer-in-ai-step', crow.join() === '요약 담당,예약 작업 폴더,Claude 데스크톱 채팅 연결'
       && (await win.innerText('#connect-folder')) === '없음' && (await win.isDisabled('#connect-copy')) && (await win.isDisabled('#connect-open')), crow);
     await snap(win, 'mcpfirst-ai-mcp-1280-light');
     await win.click('#connect-make');
-    await win.waitForFunction(() => /^\d\d\/\d\d \d\d:\d\d 만듦$/.test(document.querySelector('#connect-state').innerText), null, { timeout: 20_000 });
+    await win.waitForFunction(() => /^설치 창 띄움 · \d\d\/\d\d \d\d:\d\d$/.test(document.querySelector('#connect-state').innerText), null, { timeout: 20_000 });
     const mcpbFile = path.join(DATA, 'connect', 'pfa.mcpb');
     check('mcpfirst.connect-makes-bundle-only-fake-open', fs.existsSync(mcpbFile) && !fs.existsSync(path.join(PICK, '.mcp.json'))
       && JSON.stringify(fakeOpened()) === JSON.stringify([mcpbFile]), { opened: fakeOpened() });
@@ -186,7 +186,7 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
     await win.waitForFunction(() => document.querySelector('#collector-state').innerText.length > 0, null, { timeout: 15_000 });
     const rowText = await win.evaluate(() => { const s = document.querySelector('#collector-state'); const r = s.closest('.srow'); return { label: r.querySelector('.l').innerText.trim(), value: s.innerText, cls: r.className }; });
     const sl = await win.locator('#set-brief .srow .l b').allInnerTexts();
-    check('mcpfirst.settings-connect-rows-under-collector', sl.slice(-3).join() === '수집기,Claude 연결,예약 작업 폴더' && /만듦$/.test(await win.innerText('#connect-state')) && (await win.innerText('#connect-folder')) === PICK, sl);
+    check('mcpfirst.settings-connect-rows-under-collector', sl.slice(-3).join() === '수집기,예약 작업 폴더,Claude 데스크톱 채팅 연결' && /^설치 창 띄움 · /.test(await win.innerText('#connect-state')) && (await win.innerText('#connect-folder')) === PICK, sl);
     // 실제 코어: 고른 폴더를 밖에서 옮기면(지운 것과 같다) 그 줄에 '폴더 없음'. 되돌리면 다시 상태값이 없어진다
     fs.renameSync(PICK, PICK + '-moved');
     await sleep(3200);

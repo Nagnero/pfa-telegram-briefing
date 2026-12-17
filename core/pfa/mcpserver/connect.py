@@ -1,9 +1,11 @@
-"""PFA MCP 서버를 Claude 에 연결하는 파일을 만든다. 경로는 손으로 쓰지 않고 `pfa.runtime` 이 알아낸 값을 쓴다.
+"""PFA MCP 서버를 Claude 에 붙이는 파일을 만든다. 경로는 손으로 쓰지 않고 `pfa.runtime` 이 알아낸 값을 쓴다.
 
 - server_entry(restricted, data_dir): Claude 설정에 넣을 {"command", "args", "env"}.
-- write_task_folder(dest): 사용자가 고른 폴더를 Claude 예약 작업 폴더로 만든다(.mcp.json = 제한 모드 서버 하나, .claude/settings.json = 허용 8개·거부 규칙).
-  폴더 자리는 PFA 가 정하지 않는다. 앱에서 고른 경로는 저장소 설정 TASK_FOLDER_KEY 에 남는다.
-- write_mcpb(dest): Claude Desktop 이 열면 설치 창을 띄우는 묶음 파일(.mcpb). 서버 코드는 담지 않고 이 PC 의 Python·pfa 를 가리킨다.
+- write_task_folder(dest): 고른 폴더에 PFA 설정 파일 두 개를 쓴다(.mcp.json = 제한 모드 서버 하나, .claude/settings.json = 허용 8개·거부 규칙).
+  사용자 홈 폴더·그 위 폴더·~/.claude 안은 언제나 거절한다.
+- choose_task_folder(store, path): 예약 작업 폴더 정하기 한 벌(검사·쓰기·경로 저장·앞 폴더 정리). 앱의 폴더 고르기 API 와 MCP 도구 set_task_folder 가 같이 쓴다.
+  폴더 자리는 PFA 가 정하지 않는다(앱에서 사용자가 고르거나 Claude 가 지금 대화의 작업 폴더로 넘긴다). 경로는 저장소 설정 TASK_FOLDER_KEY 에 남는다.
+- write_mcpb(dest): Claude 데스크톱 설치 파일(.mcpb). 열면 Claude Desktop 이 설치 창을 띄운다. 서버 코드는 담지 않고 이 PC 의 Python·pfa 를 가리킨다.
 - write_desktop_config(config_path): 대안. claude_desktop_config.json 에 `pfa` 항목만 더하거나 바꾼다.
 - desktop_config_candidates(): Claude Desktop 설정 파일이 있을 만한 자리(일반 판·스토어 판).
 
@@ -36,7 +38,13 @@ DENY_RULES = ["Bash", "PowerShell", "WebFetch", "WebSearch", "Edit", "Write", "N
 
 
 class ConnectError(RuntimeError):
-    """사용자가 알아야 할 실패(깨진 설정 파일, 잘못된 위치 등). 문장은 그대로 보여 줘도 된다."""
+    """사용자가 알아야 할 실패(깨진 설정 파일, 잘못된 위치 등). 문장은 그대로 보여 줘도 된다.
+    code: 거절 사유(bad_path | missing_folder | home | claude_home | data_dir | foreign | not_empty | write_failed | refused). detail: 사유별 덧붙임."""
+
+    def __init__(self, message: str, code: str = "refused", detail: dict | None = None):
+        super().__init__(message)
+        self.code = code
+        self.detail = detail or {}
 
 
 # ───────────────────────── 서버 항목 ─────────────────────────
@@ -81,6 +89,21 @@ def _dump(obj) -> str:
 
 # ───────────────────────── 예약 작업 폴더(사용자가 고른다) ─────────────────────────
 TASK_FOLDER_FILES = (".mcp.json", ".claude/settings.json")   # PFA 가 그 폴더에 쓰는 것은 이 둘뿐이다
+
+
+def user_home() -> Path:
+    """사용자 홈 폴더(시험이 가짜 경로로 바꿔 끼운다)."""
+    return Path.home()
+
+
+def same_folder(a: Path, b: Path) -> bool:
+    """같은 폴더를 가리키나(대소문자·구분자·연결을 풀어 비교). 풀지 못하면 글자로 비교한다."""
+    def norm(p: Path) -> str:
+        try:
+            return os.path.normcase(str(p.resolve()))
+        except OSError:
+            return os.path.normcase(os.path.abspath(str(p)))
+    return norm(a) == norm(b)
 
 
 def _inside(a: Path, b: Path) -> bool:
@@ -132,7 +155,7 @@ def _claude_dir_inside(folder: Path) -> bool:
 
 def task_folder_state(folder: Path) -> str:
     """고른 폴더가 지금 어떤가: ok(두 파일이 모두 PFA 가 만든 모양) | missing_folder(폴더가 없다: 지웠거나 옮겼다)
-    | missing_files(연결 파일이 빠졌다) | foreign(PFA 가 만들지 않은 Claude 설정이 들어 있다)."""
+    | missing_files(PFA 설정 파일이 빠졌다) | foreign(PFA 가 만들지 않은 Claude 설정이 들어 있다)."""
     if not folder.is_dir():
         return "missing_folder"
     state = "ok"
@@ -150,7 +173,7 @@ def task_folder_ready(folder: Path) -> bool:
 
 
 def remove_task_folder(folder: Path) -> list[str]:
-    """예약 작업 폴더였던 곳에서 PFA 가 만든 연결 파일만 지운다(다른 폴더로 바꿨을 때). PFA 가 만들지 않은 파일과 폴더 자체는 두고,
+    """예약 작업 폴더였던 곳에서 PFA 가 만든 설정 파일만 지운다(다른 폴더로 바꿨을 때). PFA 가 만들지 않은 파일과 폴더 자체는 두고,
     .claude 폴더는 비었을 때만 지운다. 지운 파일 경로를 돌려준다. 못 지운 것은 그대로 둔다."""
     folder = Path(folder)
     removed: list[str] = []
@@ -174,26 +197,37 @@ def remove_task_folder(folder: Path) -> list[str]:
     return removed
 
 
+def check_task_folder_place(folder: Path, *, data_dir: Path | None = None) -> None:
+    """어떤 경우에도 예약 작업 폴더로 쓸 수 없는 자리를 거절한다: 절대 경로가 아님, 사용자 홈 폴더 자체·그 위 폴더(드라이브 루트 포함), ~/.claude 안,
+    PFA 데이터 폴더와 겹침. (홈 폴더에 설정을 쓰면 ~/.claude 의 전역 설정에 거부 규칙이 들어갈 수 있다.)"""
+    if not folder.is_absolute():
+        raise ConnectError("폴더 경로 오류", "bad_path")
+    home = user_home()
+    if _inside(home, folder):
+        raise ConnectError("홈 폴더나 그 위 폴더", "home")
+    if _inside(folder, home / ".claude"):
+        raise ConnectError("Claude 설정 폴더 안", "claude_home")
+    data = Path(data_dir) if data_dir is not None else pfa_paths.data_dir()
+    if _inside(folder, data) or _inside(data, folder):
+        raise ConnectError("PFA 데이터 폴더와 겹치는 폴더", "data_dir")
+
+
 def write_task_folder(dest: Path, *, data_dir: Path | None = None, overwrite: bool = False) -> dict:
-    """사용자가 고른 폴더를 예약 작업 폴더로 만든다: 두 파일(.mcp.json, .claude/settings.json)만 쓰고 다른 파일은 건드리지 않는다.
-    폴더는 사용자가 고른다(PFA 가 자리를 정하지 않는다). 데이터 폴더 안이거나 데이터 폴더를 품은 곳은 거절한다.
+    """고른 폴더를 예약 작업 폴더로 만든다: 두 파일(.mcp.json, .claude/settings.json)만 쓰고 다른 파일은 건드리지 않는다.
+    폴더는 사용자가(또는 지금 대화의 작업 폴더로 Claude 가) 고른다(PFA 가 자리를 정하지 않는다). 자리 검사는 check_task_folder_place.
     두 파일 가운데 PFA 가 만들지 않은 것이 이미 있으면 거절한다(남의 Claude 설정에 거부 규칙을 덮어쓰지 않게).
     폴더 안의 .claude 가 폴더 밖을 가리키는 연결(정션)이면 거절한다(사용자의 ~/.claude 같은 곳에 쓰지 않게).
     overwrite=True 는 명령줄에서 사용자가 직접 시킬 때만 쓴다(앱은 쓰지 않는다). 돌려주는 것: {"folder", "files"}."""
     folder = Path(dest)
-    if not folder.is_absolute():
-        raise ConnectError("폴더 경로 오류")
-    data = pfa_paths.data_dir()
-    if _inside(folder, data) or _inside(data, folder):
-        raise ConnectError("PFA 데이터 폴더와 겹치는 폴더")
+    check_task_folder_place(folder, data_dir=data_dir)
     files = task_folder_files(data_dir)
     if not _claude_dir_inside(folder):
-        raise ConnectError("폴더 경로 오류")
+        raise ConnectError("폴더 경로 오류", "bad_path")
     if not overwrite:
         for rel in files:
             p = folder / rel
             if p.exists() and not _made_by_pfa(rel, p):
-                raise ConnectError("다른 Claude 설정이 있는 폴더")
+                raise ConnectError("다른 Claude 설정이 있는 폴더", "foreign")
     # settings.json(거부 규칙)을 먼저 쓰고 .mcp.json(서버 등록)을 나중에 쓴다: 중간에 실패해도 규칙 없이 서버만 등록된 폴더가 남지 않게.
     # 실패하면 이번에 새로 만든 파일은 지운다(쓰지 못한 폴더는 저장하지 않으므로 아무도 치우지 않는다).
     written: list[str] = []
@@ -217,6 +251,54 @@ def write_task_folder(dest: Path, *, data_dir: Path | None = None, overwrite: bo
     return {"folder": str(folder), "files": written}
 
 
+def _extra_entries(folder: Path) -> list[str]:
+    """폴더 안에 PFA 가 쓴 두 파일과 그것만 든 .claude 폴더 말고 다른 것이 있으면 그 이름들(없으면 빈 목록)."""
+    extra: list[str] = []
+    try:
+        for e in sorted(folder.iterdir(), key=lambda x: x.name):
+            if e.name == ".mcp.json" and e.is_file():
+                continue
+            if e.name == ".claude" and e.is_dir() and not e.is_symlink():
+                extra += [f".claude/{x.name}" for x in sorted(e.iterdir(), key=lambda x: x.name) if x.name != "settings.json" or not x.is_file()]
+                continue
+            extra.append(e.name)
+    except OSError:
+        raise ConnectError("폴더를 읽지 못함", "write_failed") from None
+    return extra
+
+
+def choose_task_folder(store, raw_path: str | Path, *, data_dir: Path | None = None, allow_nonempty: bool = True) -> dict:
+    """예약 작업 폴더 정하기 한 벌: 검사 → 그 폴더에 두 파일 쓰기 → 경로를 저장소 설정(TASK_FOLDER_KEY)에 저장 → 앞 폴더가 따로 있었으면 거기서 PFA 가 만든 두 파일만 지우기.
+    store 는 get(key, default)·put(key, value) 를 가진 저장소. 폴더는 만들지 않는다(없으면 거절). 거절은 ConnectError(code 로 사유).
+    비어 있지 않은 폴더(PFA 파일 말고 다른 것이 있음)는 allow_nonempty=False 이면 쓰기 전에 code='not_empty' 로 거절한다
+    (앱의 폴더 고르기는 사용자가 직접 고른 것이라 True, MCP 도구는 기본 False). 이미 정해 둔 폴더를 다시 부르면 비어 있는지 보지 않고 같은 값으로 다시 쓴다(멱등).
+    돌려주는 것: {"folder", "files", "removed", "previous"}. 동시에 같은 폴더를 만지지 않게 하는 잠금은 부르는 쪽이 건다."""
+    raw = str(raw_path or "").strip()
+    if not raw or len(raw) > 1000:
+        raise ConnectError("폴더 경로 없음", "bad_path")
+    folder = Path(raw)
+    check_task_folder_place(folder, data_dir=data_dir)
+    if not folder.is_dir():
+        raise ConnectError("없는 폴더", "missing_folder")
+    v = store.get(TASK_FOLDER_KEY, None)
+    cur = Path(v) if isinstance(v, str) and v else None
+    if not allow_nonempty and not (cur is not None and same_folder(cur, folder)) and _claude_dir_inside(folder):
+        # 남의 Claude 설정(foreign)은 비어 있지 않음보다 먼저 거절한다(아래 write_task_folder 가 거절): 미리 본다
+        if task_folder_state(folder) != "foreign":
+            extra = _extra_entries(folder)
+            if extra:
+                raise ConnectError("비어 있지 않은 폴더", "not_empty", {"contents": extra[:10], "more": max(0, len(extra) - 10)})
+    try:
+        r = write_task_folder(folder, data_dir=data_dir)
+    except OSError:
+        raise ConnectError("폴더에 쓰지 못함", "write_failed") from None
+    store.put(TASK_FOLDER_KEY, str(folder))
+    removed: list[str] = []
+    if cur is not None and not same_folder(cur, folder):
+        removed = remove_task_folder(cur)
+    return {"folder": str(folder), "files": r["files"], "removed": removed, "previous": str(cur) if cur is not None else None}
+
+
 # ───────────────────────── .mcpb 묶음 ─────────────────────────
 _ENTRY_STUB = ('"""이 파일은 MCPB 규격이 요구하는 entry_point 자리표시자다. Claude Desktop 은 manifest.json 의 server.mcp_config(이 PC 의 Python 으로 '
                'pfa.mcpserver 실행)를 실행하며 이 파일은 실행하지 않는다. PFA 서버 코드는 이 묶음에 들어 있지 않다."""\n'
@@ -234,7 +316,7 @@ def mcpb_manifest(data_dir: Path | None = None) -> dict:
         "display_name": "PFA",
         "version": MCPB_VERSION,
         "description": "이 PC 에 설치된 PFA(텔레그램 채널 브리핑 앱)를 Claude 가 도구로 부릅니다. 서버 코드는 묶음이 아니라 이 PC 의 PFA 에 있습니다.",
-        "long_description": ("이 묶음은 PFA 서버를 담고 있지 않습니다. PFA 를 설치한 이 PC 의 Python 으로 `python -m pfa.mcpserver` 를 실행하는 연결 정보입니다. "
+        "long_description": ("이 묶음은 PFA 서버를 담고 있지 않습니다. PFA 를 설치한 이 PC 의 Python 으로 `python -m pfa.mcpserver` 를 실행하는 정보만 담았습니다. "
                              "PFA 를 옮기거나 지웠으면 이 묶음을 다시 만들어 설치해야 합니다. 설치 뒤 Claude 에게 \"PFA 설정해 줘\" 라고 하면 "
                              "남은 설정을 대화로 안내합니다."),
         "author": {"name": "PFA"},
@@ -356,18 +438,18 @@ def _cmd_mcpb(a: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m pfa.mcpserver.connect", description="PFA MCP 서버를 Claude 에 연결하는 파일 만들기")
+    ap = argparse.ArgumentParser(prog="python -m pfa.mcpserver.connect", description="PFA MCP 서버를 Claude 에 붙이는 파일 만들기")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p1 = sub.add_parser("print", help="Claude 설정에 넣을 JSON 과 Claude Code 등록 한 줄을 출력")
     p1.add_argument("--restricted", action="store_true", help="제한 모드(예약 작업용) 서버")
     p1.add_argument("--data-dir", help="데이터 폴더를 따로 지정")
     p1.set_defaults(fn=_cmd_print)
-    p2 = sub.add_parser("task-folder", help="고른 폴더를 예약 작업 폴더로 만들기(두 파일만 쓴다)")
+    p2 = sub.add_parser("task-folder", help="고른 폴더에 PFA 설정 파일 두 개 쓰기(예약 작업 폴더로 만들기)")
     p2.add_argument("--out", required=True, help="예약 작업 폴더로 쓸 폴더")
     p2.add_argument("--overwrite", action="store_true", help="그 폴더에 PFA 가 만들지 않은 Claude 설정이 있어도 덮어쓴다")
     p2.add_argument("--data-dir", help="데이터 폴더를 따로 지정")
     p2.set_defaults(fn=_cmd_task_folder)
-    p3 = sub.add_parser("mcpb", help="Claude Desktop 설치 묶음(.mcpb) 만들기")
+    p3 = sub.add_parser("mcpb", help="Claude 데스크톱 설치 파일(.mcpb) 만들기")
     p3.add_argument("--out", required=True, help="만들 파일(.mcpb)")
     p3.add_argument("--data-dir", help="데이터 폴더를 따로 지정")
     p3.set_defaults(fn=_cmd_mcpb)

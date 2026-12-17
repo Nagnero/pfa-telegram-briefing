@@ -249,7 +249,7 @@ async function main() {
     check('ai.step-list', (await win.locator('.ob-steps .st.done').count()) === 2 && /곳/.test(await win.innerText('.ob-steps li:nth-child(2)')), (await win.innerText('.ob-steps')).replace(/\n/g, ' / '));
     check('ai.summarizer-row-above-providers', (await win.locator('.ob-main .srow').first().innerText()).replace(/\n/g, ' ') === '요약 담당 앱 Claude 예약 작업'
       && (await win.locator('#summarizer [role="radio"][aria-checked="true"]').innerText()) === '앱', (await win.locator('.ob-main .srow').first().innerText()).replace(/\n/g, ' '));
-    check('ai.connect-rows-hidden-for-app', (await win.locator('#connect-state').count()) === 0 && !/Claude 연결|예약 작업 폴더/.test(await win.innerText('.ob-main')));
+    check('ai.connect-rows-hidden-for-app', (await win.locator('#connect-state').count()) === 0 && !/Claude 데스크톱 채팅 연결|예약 작업 폴더/.test(await win.innerText('.ob-main')));
     await shot(win, 'ai-untested-1280-light');
     await win.locator('[data-provider="claude"] [data-act="test"]').click(); // 가짜 응답이다. 실제 AI를 부르지 않는다.
     await win.locator('[data-provider="claude"][data-phase="ready"]').waitFor({ timeout: 10_000 });
@@ -650,16 +650,16 @@ async function main() {
     await win.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     await shot(win, 'app-settings-collector-failed-1280-dark');
     await win.evaluate(() => { delete document.documentElement.dataset.theme; });
-    // Claude 연결 두 줄: 안 함 · 폴더 없음(단추 꺼짐) → 연결(가짜 응답) → 만든 시각(폴더는 그대로 없음) → 폴더 선택 → 경로 → 열기 → 열지 못함 상태
+    // 예약 작업 폴더·Claude 데스크톱 채팅 연결 두 줄: 안 함 · 폴더 없음(단추 꺼짐) → 설치 창 열기(가짜 응답) → 설치 창 띄움 · 시각(폴더는 그대로 없음) → 폴더 선택 → 경로 → 열기 → 열지 못함 상태
     await win.waitForFunction(() => (document.querySelector('#connect-state')?.innerText ?? '').length > 0, null, { timeout: 10_000 });
     const lbl = await win.locator('#set-brief .srow .l b').allInnerTexts();
-    check('settings.connect-rows-under-collector', lbl.slice(-3).join() === '수집기,Claude 연결,예약 작업 폴더', lbl);
+    check('settings.connect-rows-under-collector', lbl.slice(-3).join() === '수집기,예약 작업 폴더,Claude 데스크톱 채팅 연결' && (await win.innerText('#connect-make')) === '설치 창 열기', lbl);
     check('settings.connect-initial-state', (await win.innerText('#connect-state')) === '안 함' && (await win.innerText('#connect-folder')) === '없음'
       && (await win.isDisabled('#connect-copy')) && (await win.isDisabled('#connect-open')) && !(await win.isDisabled('#connect-make')));
     await win.click('#connect-make');
     const hmC = new Date('2026-12-10T00:30:00+00:00').toLocaleString('sv', { timeZone: 'Asia/Seoul' }).slice(5, 16).replace('-', '/');
-    await win.waitForFunction((t) => document.querySelector('#connect-state').innerText === t, `${hmC} 만듦`, { timeout: 10_000 });
-    check('settings.connect-made-shows-time-folder-still-none', (await win.innerText('#connect-state')) === `${hmC} 만듦` && (await win.innerText('#connect-folder')) === '없음'
+    await win.waitForFunction((t) => document.querySelector('#connect-state').innerText === t, `설치 창 띄움 · ${hmC}`, { timeout: 10_000 });
+    check('settings.connect-made-shows-time-folder-still-none', (await win.innerText('#connect-state')) === `설치 창 띄움 · ${hmC}` && (await win.innerText('#connect-folder')) === '없음'
       && (await win.innerText('#connect-pick')) === '선택' && (await win.isDisabled('#connect-open')), await win.innerText('#connect-folder'));
     // 예약 작업 폴더는 사용자가 고른다: 선택 → (시험에서는 폴더 고르기 창 대신 정해 둔 경로) → 그 경로 · 변경
     await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('pfa:pick-folder'); ipcMain.handle('pfa:pick-folder', async () => 'D:/claude-tasks/pfa'); });
@@ -683,7 +683,7 @@ async function main() {
     await patch({ 'GET /api/connect': { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: false }, folder: { path: 'D:/claude-tasks/pfa', made_at: '2026-12-10T00:30:00+00:00', state: 'ok' } } });
     await sleep(3200);
     await win.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await win.waitForFunction((t) => document.querySelector('#connect-state').innerText === t, `${hmC} 만듦 · 열지 못함`, { timeout: 10_000 });
+    await win.waitForFunction((t) => document.querySelector('#connect-state').innerText === t, '열지 못함', { timeout: 10_000 });
     check('settings.connect-open-failed-status', true);
     check('settings.connect-folder-ok-has-no-state', (await win.locator('#connect-folder-state').count()) === 0);
     // 고른 폴더가 지워졌으면 그 줄에 상태값 '폴더 없음', 열기는 잠기고 변경으로 다시 고른다

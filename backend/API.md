@@ -217,6 +217,8 @@
 
 - 수집기(`python -m pfa.collector`, 작업 스케줄러 작업 `PFA-collector`)는 요약 담당이 무엇이든 브리핑 시각에 등록된다. 앱이 꺼져 있을 때 그 시각의 브리핑을 만든다: `app` 이면 앱과 같은 AI 호출(이 PC 에 로그인된 claude·codex, `backend/collector_ai.py`)로 요약하고 웹훅 알림까지, `mcp` 면 요약 없는 브리핑(요약은 Claude 예약 작업).
 - 등록 시점: 요약 담당을 저장할 때, 브리핑 시각을 바꿀 때, 첫 설정을 끝낸 앱 틀이 열릴 때(없을 때만). 지우는 것은 PFA 제거뿐이다.
+- 브리핑 시각을 바꾸면(화면·MCP `update_briefing_settings`·`undo_change`) 바꾼 순간 이미 지난 새 시각의 칸은 만들지 않고 다음 번부터 적용된다(저장소 설정 `brief_time_changed_at`, `schedule.due_slot`).
+- 요약할 재료(관심사에 맞는 묶음)가 없는 브리핑은 요약 담당이 `mcp` 여도 요약 대기가 아니며 빈 브리핑으로 저장된다(`stats.awaiting_summary` 가 false). MCP `get_briefing` 은 `mode: "empty"` 와 `message` 로 알린다.
 - 등록 실패: 요약 담당이 `mcp` 이거나 `mcp` 로 바꾸는 중이면 설정을 되돌리고 500 `작업 등록 실패`. `app` 이면 설정은 저장하고 `registered: false` 로만 보인다(앱이 켜져 있을 때는 앱이 만든다).
 
 ## 10. 진단
@@ -248,12 +250,12 @@
 - 글(일반 글, 임베드 없음): 첫 줄 `PFA 브리핑 12/08 화 07:01`(요약 없으면 ` · 요약 없음`), 그 아래 구역 순서(관심 종목 → 섹터 → 매크로 → 관심 밖)로 `· 제목`(40자 넘으면 `…`), 성격이 공시면 `[공시] `, 미확인이면 `[미확인] `(제목이 이미 `공시`·`미확인` 낱말로 시작하면 붙이지 않는다). 관심 종목 줄 바로 아래 `새 소식 없음 · 이름, 이름`(5개 넘으면 `외 N`). 15줄을 넘으면 뒤 항목을 줄이고 `외 N건`. `content` 는 2000자 안(넘으면 뒤 줄부터 덜어낸다). 제목의 `* _ ~ ` | > # < [ ] \` 는 앞에 `\` 를 붙여 마크다운으로 읽히지 않게 한다. 요약 본문·링크·원문은 넣지 않는다. 조립은 `core/pfa/notify.py` 의 `compose`.
 
 ## 12. Claude 연결과 예약 작업 폴더
-요약 담당이 Claude 예약 작업(`mcp`)일 때 화면에 두 줄(`Claude 연결`, `예약 작업 폴더`)로 보인다.
+요약 담당이 Claude 예약 작업(`mcp`)일 때 화면에 두 줄(위 `예약 작업 폴더`, 아래 `Claude 데스크톱 채팅 연결`)로 보인다. 줄의 단추는 `선택`/`변경`(폴더)과 `설치 창 열기`(설치 파일).
 `GET /api/connect` → `{"mcpb": {"made_at": "...|null", "opened": true|false|null}, "folder": {"path": "...|null", "made_at": "...|null", "state": "ok|missing_folder|missing_files|foreign|null"}}`
-- `folder.state`: 고른 폴더가 지금 어떤가(고르지 않았으면 null). `missing_folder` 폴더가 없어짐 / `missing_files` 연결 파일이 빠짐 / `foreign` PFA 가 만들지 않은 Claude 설정이 들어 있음. `ok` 가 아니면 화면이 그 줄에 상태값(`폴더 없음`·`연결 파일 없음`·`다른 Claude 설정 있음`)을 보인다.
-`POST /api/connect` → 같은 모양: 연결 파일(`<데이터 폴더>\connect\pfa.mcpb`)을 만들어 Windows 연결 프로그램으로 연다. 열지 못하면 오류가 아니라 `opened: false`. 폴더는 만들지 않는다. 이미 고른 폴더가 있으면 그 폴더의 연결 파일만 지금 설치 위치에 맞춰 다시 쓴다(`ok`·`missing_files` 일 때만. 사용자가 그 폴더에 넣은 다른 Claude 설정은 덮어쓰지 않고, 없어진 폴더는 만들지 않는다).
-`POST /api/connect/folder` `{"path": "<사용자가 고른 폴더>"}` → 같은 모양: 그 폴더에 `.mcp.json`(제한 모드 서버 하나)과 `.claude\settings.json`(허용 8개·거부 규칙)만 쓰고 경로를 저장한다(저장소 `task_folder`). 폴더 자리는 PFA 가 정하지 않는다: 화면의 `선택`이 폴더 고르기 창(Electron, `window.pfa.pickFolder`)을 띄워 받은 경로를 보낸다. 이미 고른 폴더를 다시 골라도 같은 규칙이다(PFA 가 만든 파일만 다시 쓴다). 다른 폴더로 바꾸면 앞 폴더에서 PFA 가 만든 두 파일만 지운다(다른 파일은 그대로, `.claude` 는 비었을 때만 지운다).
-- 400 구절: `폴더 경로 없음`, `폴더 경로 오류`(상대 경로), `없는 폴더`, `PFA 데이터 폴더와 겹치는 폴더`, `다른 Claude 설정이 있는 폴더`(두 파일 가운데 PFA 가 만들지 않은 것이 이미 있음. 덮어쓰지 않는다), `폴더에 쓰지 못함`.
+- `folder.state`: 고른 폴더가 지금 어떤가(고르지 않았으면 null). `missing_folder` 폴더가 없어짐 / `missing_files` PFA 설정 파일이 빠짐 / `foreign` PFA 가 만들지 않은 Claude 설정이 들어 있음. `ok` 가 아니면 화면이 그 줄에 상태값(`폴더 없음`·`PFA 설정 파일 없음`·`다른 Claude 설정 있음`)을 보인다. `Claude 데스크톱 채팅 연결` 줄의 상태값은 `mcpb` 에서 나온다: `opened` null → `안 함` / true → `설치 창 띄움 · <made_at 시각>` / false → `열지 못함`.
+`POST /api/connect` → 같은 모양: Claude 데스크톱 설치 파일(`<데이터 폴더>\connect\pfa.mcpb`)을 만들어 Windows 연결 프로그램으로 연다(Claude 데스크톱이 설치 창을 띄운다). 열지 못하면 오류가 아니라 `opened: false`. 폴더는 만들지 않는다. 이미 고른 폴더가 있으면 그 폴더의 PFA 설정 파일만 지금 설치 위치에 맞춰 다시 쓴다(`ok`·`missing_files` 일 때만. 사용자가 그 폴더에 넣은 다른 Claude 설정은 덮어쓰지 않고, 없어진 폴더는 만들지 않는다).
+`POST /api/connect/folder` `{"path": "<사용자가 고른 폴더>"}` → 같은 모양: 그 폴더에 `.mcp.json`(제한 모드 서버 하나)과 `.claude\settings.json`(허용 8개·거부 규칙)만 쓰고 경로를 저장한다(저장소 `task_folder`). 폴더 자리는 PFA 가 정하지 않는다: 화면의 `선택`이 폴더 고르기 창(Electron, `window.pfa.pickFolder`)을 띄워 받은 경로를 보낸다. 이미 고른 폴더를 다시 골라도 같은 규칙이다(PFA 가 만든 파일만 다시 쓴다). 사용자가 직접 고른 것이므로 다른 파일이 든 폴더도 받는다. MCP 도구 `set_task_folder` 와 같은 함수(`connect.choose_task_folder`)를 쓴다. 다른 폴더로 바꾸면 앞 폴더에서 PFA 가 만든 두 파일만 지운다(다른 파일은 그대로, `.claude` 는 비었을 때만 지운다).
+- 400 구절: `폴더 경로 없음`, `폴더 경로 오류`(상대 경로), `없는 폴더`, `PFA 데이터 폴더와 겹치는 폴더`, `홈 폴더나 그 위 폴더`(사용자 홈 폴더 자체·그 위 폴더·드라이브 루트), `Claude 설정 폴더 안`(`~/.claude` 안), `다른 Claude 설정이 있는 폴더`(두 파일 가운데 PFA 가 만들지 않은 것이 이미 있음. 덮어쓰지 않는다), `폴더에 쓰지 못함`.
 `POST /api/connect/folder/open` → `{"ok": true}`: 고른 폴더를 탐색기로 연다. 고른 폴더가 없으면 409 `폴더 없음`.
 
 ## 데이터 위치

@@ -1405,6 +1405,18 @@ class SummaryRefused(Exception):
 EXTERNAL_BACKEND = "Claude(MCP)"   # 화면의 '요약 …' 칸에 보이는 이름
 
 
+AWAITING_SUMMARY = "Claude 예약 작업의 요약을 기다리는 중"
+
+
+def is_awaiting_summary(stats: dict | None, error: str | None = None) -> bool:
+    """Claude 예약 작업의 요약을 기다리는 브리핑인가. 요약 재료(묶음에서 고른 그룹)가 하나도 없으면 요약할 것이 없으므로 아니다
+    (0.2.1 이 '요약 대기 + 재료 0개'로 남긴 옛 기록도 읽을 때 아니게 본다). stats.groups·calls 는 만들 때 저장된다(없으면 대기로 본다)."""
+    stats = stats or {}
+    if not (stats.get("awaiting_summary") or error == AWAITING_SUMMARY):
+        return False
+    return not (stats.get("groups") == 0 or stats.get("calls") == 0)
+
+
 def summarized(store: Store, run_id: int) -> bool:
     """AI 요약 항목(kind='llm')이 하나라도 있는가."""
     return bool(store.one("SELECT 1 FROM briefing_items WHERE run_id = ? AND kind = 'llm' LIMIT 1", (run_id,)))
@@ -1708,7 +1720,7 @@ def briefing_view(store: Store, run_id: int) -> dict | None:
         "stats": {"messages": stats.get("messages_in", 0), "items": len(items), "clusters": stats.get("clusters", 0),
                   "collect_failed": int(stats.get("collect_failed") or 0), "failed_channels": stats.get("failed_channels") or [],
                   # 요약 대기 표시: 요약 없이 만든 브리핑(ready_degraded)이거나 표시가 남은 브리핑에만 있다(요약이 끝난 브리핑에는 키가 없다)
-                  **({"awaiting_summary": bool(stats.get("awaiting_summary"))} if r["status"] == "ready_degraded" or stats.get("awaiting_summary") else {})},
+                  **({"awaiting_summary": is_awaiting_summary(stats, r["error"])} if r["status"] == "ready_degraded" or stats.get("awaiting_summary") else {})},
         "sections": sections, "quiet": quiet, "muted": muted_view(store),
     }
 

@@ -42,7 +42,8 @@ SUMMARIZER_KEY = "summarizer"
 SUMMARIZERS = ("app", "mcp")
 DEFAULT_SUMMARIZER = "app"
 NO_AI_TRIGGERS = ("schedule", "catchup", "first")   # first: AI 로그인 없이 첫 설정을 끝낸 Claude 예약 작업 사용자의 첫 브리핑
-AWAITING_SUMMARY = "Claude 예약 작업의 요약을 기다리는 중"
+AWAITING_SUMMARY = briefing.AWAITING_SUMMARY
+TIME_CHANGED_KEY = "brief_time_changed_at"   # 브리핑 시각을 마지막으로 바꾼 순간(settings.save_brief_settings 가 남긴다)
 
 
 def read_summarizer(store: Store) -> str:
@@ -77,6 +78,9 @@ def due_slot(store: Store, now: datetime, hhmm: str, skip_closed: bool = False) 
         else:
             return None
     slot = now_iso(cur)
+    changed = store.get(TIME_CHANGED_KEY)
+    if isinstance(changed, str) and slot <= changed:
+        return None   # 시각을 바꾼 순간 이미 지나 있던 칸: 바꾼 시각은 다음 번부터
     last = store.one("SELECT MAX(slot) AS s FROM runs WHERE status IN ('ready', 'ready_degraded')")
     if last and last["s"] and last["s"] >= slot:
         return None
@@ -255,7 +259,9 @@ class Pipeline:
                     if p.failed:
                         s["collect_failed"] = len(p.failed)
                         s["failed_channels"] = list(p.failed)
-                    if no_ai:
+                    if no_ai and int(s.get("calls") or 0) > 0:
+                        # 요약 재료가 있을 때만 요약 대기. 글이 없거나 관심사에 맞는 글이 없어 재료가 0개면
+                        # 요약 담당이 앱일 때와 같은 빈 브리핑이다(Claude 가 저장할 것이 없다)
                         s["summarizer"] = "mcp"
                         s["awaiting_summary"] = True
                     self.store.x("UPDATE runs SET stats = ? WHERE id = ?", (json.dumps(s, ensure_ascii=False), job.run_id))

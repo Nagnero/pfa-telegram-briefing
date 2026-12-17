@@ -1,6 +1,6 @@
 """S1-코어: 처음 쓰는 사람이 Claude 와의 대화만으로 설정을 끝내게 하는 MCP 서버의 부분.
 
-pfa.runtime(실행 위치) · mcpserver.connect(연결 파일) · get_setup_status · set_summarizer · get_briefing 의 기다림·날짜 ·
+pfa.runtime(실행 위치) · mcpserver.connect(PFA 설정 파일·예약 작업 폴더) · get_setup_status · set_summarizer · get_briefing 의 기다림·날짜 ·
 미리 쓴 지시문(prompt) · 데이터 폴더가 없을 때 아무것도 만들지 않음.
 실제 사용자 위치(%LOCALAPPDATA%\\PFA, ~/.claude, Claude Desktop 설정, 작업 스케줄러 PFA-collector)는 읽지도 쓰지도 않는다: 모두 임시 폴더와 가짜 등록기.
 """
@@ -88,7 +88,7 @@ def test_open_settings_launcher_uses_runtime(monkeypatch, tmp_path):
         mcfg.launch_pfa_window("ai", tmp_path / "pfa")
 
 
-# ───────────────────────── 2. 연결 파일 ─────────────────────────
+# ───────────────────────── 2. PFA 설정 파일(예약 작업 폴더) ─────────────────────────
 def test_server_entry_forms(tmp_path):
     e = connect.server_entry()
     assert e == {"command": sys.executable, "args": ["-m", "pfa.mcpserver"], "env": {"PYTHONPATH": str(CORE)}}
@@ -422,7 +422,7 @@ def test_setup_status_done_app_and_mcp_modes(tmp_path):
     assert r["ready"] is True and r["next"] is None, [s for s in r["steps"] if s["done"] is not True]
     assert all(_step(r, k)["applies"] is False and _step(r, k)["done"] is True for k in ("collector_task", "task_folder", "claude_scheduled_task"))
     assert "AI 로 만든다" in _step(r, "first_briefing")["how"]
-    # mcp 담당: 수집기 예약이 먼저, 그다음 사용자가 PFA 창에서 예약 작업 폴더를 고르고, 그 뒤 Claude 예약 작업은 unknown
+    # mcp 담당: 수집기 예약이 먼저, 그다음 Claude 가 지금 대화의 폴더로 예약 작업 폴더를 정하고(set_task_folder), 그 뒤 Claude 예약 작업은 unknown
     st = S.Store(d / "pfa.db")
     st.put("summarizer", "mcp")
     st.close()
@@ -433,8 +433,8 @@ def test_setup_status_done_app_and_mcp_modes(tmp_path):
     taskjob.FakeRegistrar(d).register("07:00", name=taskjob.DEFAULT_NAME, data_dir=d)
     r = _status(d)
     assert _step(r, "collector_task")["done"] is True
-    assert r["next"]["key"] == "task_folder" and r["next"]["who"] == "user_in_pfa_window" and r["ready"] is False
-    assert "brief" in r["next"]["how"] and r["scheduled_task"]["folder"] is None
+    assert r["next"]["key"] == "task_folder" and r["next"]["who"] == "claude" and r["ready"] is False
+    assert "set_task_folder" in r["next"]["how"] and "brief" in r["next"]["how"] and r["scheduled_task"]["folder"] is None
     connect.write_task_folder(tmp_path / "picked")
     _put(d, task_folder=str(tmp_path / "picked"))
     r = _status(d)
@@ -704,10 +704,11 @@ def test_tool_lists_and_instructions(tmp_path):
     d = M.make_data_dir(tmp_path / "pfa")
     tools, ins = M.Session(d).tools()
     names = {t.name for t in tools}
-    assert len(names) == 16 and {"get_setup_status", "set_summarizer"} <= names
+    assert len(names) == 17 and {"get_setup_status", "set_summarizer", "set_task_folder"} <= names
     tools_r, _ = M.Session(d, restricted=True).tools()
     assert {t.name for t in tools_r} == RESTRICTED
-    assert "get_setup_status" in ins and len(ins) <= 4096
+    assert "get_setup_status" in ins and "set_task_folder" in ins and len(ins) <= 4096
+    assert "set_task_folder" not in {t.name for t in tools_r}
     by = {t.name: t for t in tools}
     assert by["get_setup_status"].annotations.read_only_hint is True and by["set_summarizer"].annotations.read_only_hint is False
 
@@ -788,3 +789,162 @@ def test_installed_open_settings_runs_installed_exe(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "locate", lambda: runtime._from_installed_app(core))
     with pytest.raises(FileNotFoundError):
         mcfg.launch_pfa_window("ai", tmp_path / "pfa")
+
+
+# ───────────────────────── 8. 예약 작업 폴더 정하기(set_task_folder, connect.choose_task_folder) ─────────────────────────
+@pytest.fixture()
+def fake_home(tmp_path, monkeypatch):
+    """홈 폴더를 가짜 경로로 바꾼다(실제 홈·~/.claude 에는 아무것도 쓰지 않는다)."""
+    h = tmp_path / "fakehome"
+    (h / ".claude").mkdir(parents=True)
+    monkeypatch.setattr(connect, "user_home", lambda: h)
+    return h
+
+
+def _tree(folder: Path) -> list[str]:
+    return sorted(str(p.relative_to(folder)).replace("\\", "/") for p in folder.rglob("*"))
+
+
+def _saved_folder(d: Path):
+    with M.open_ro(d) as st:
+        return st.get(connect.TASK_FOLDER_KEY)
+
+
+def test_set_task_folder_success_gives_scheduled_task_and_notice(tmp_path, fake_home):
+    d = M.make_data_dir(tmp_path / "pfa")
+    work = tmp_path / "work"
+    work.mkdir()
+    s = M.Session(d)
+    r = s.ok("set_task_folder", path=str(work))
+    assert r["changed"] is True and r["folder"] == setup._home_masked(work) and r["folder_state"] == "ok" and r["previous_folder"] is None and r["change_id"]
+    assert _tree(work) == [".claude", ".claude/settings.json", ".mcp.json"] and connect.task_folder_ready(work)
+    assert _saved_folder(d) == str(work)
+    t = r["scheduled_task"]                       # 이 응답만으로 곧바로 예약 작업을 만들 수 있어야 한다
+    assert t["folder"] == r["folder"] and t["folder_ready"] is True and t["repeat"] == "매일" and len(t["time_local"]) == 5
+    assert t["instructions"] == setup.DAILY_PROMPT and "이 컴퓨터에서만" in t["must_be_local"]
+    for needle in ("8개", "막힌다", "확인하려 하지 말고", "PFA 창"):
+        assert needle in r["notice"], needle
+    assert r["scheduled_task"] == s.ok("get_setup_status")["scheduled_task"]
+    ch = s.cfg.changes.read()
+    assert [c["tool"] for c in ch] == ["set_task_folder"] and ch[0]["after"] == {"folder": str(work)}
+    # 같은 값으로 다시 불러도 안전하다(멱등): 같은 결과, 변경 기록은 늘지 않는다
+    again = s.ok("set_task_folder", path=str(work))
+    assert again["changed"] is False and again["folder_state"] == "ok" and "change_id" not in again and len(s.cfg.changes.read()) == 1
+    assert _tree(work) == [".claude", ".claude/settings.json", ".mcp.json"]
+    _, err, _ = s.call("undo_change", change_id=r["change_id"])      # 되돌리기는 지원하지 않는다
+    assert err and _saved_folder(d) == str(work)
+
+
+def test_set_task_folder_is_not_in_restricted_mode(tmp_path, fake_home):
+    d = M.make_data_dir(tmp_path / "pfa")
+    work = tmp_path / "work"
+    work.mkdir()
+    _, err, text = M.Session(d, restricted=True).call("set_task_folder", path=str(work))
+    assert err and "Unknown tool" in text and not (work / ".mcp.json").exists()
+
+
+def test_set_task_folder_always_refuses_home_ancestors_and_dot_claude(tmp_path, fake_home):
+    d = M.make_data_dir(tmp_path / "pfa")
+    s = M.Session(d)
+    inside = fake_home / ".claude" / "projects"
+    inside.mkdir()
+    bad = {"홈 폴더": fake_home, "홈의 위": fake_home.parent, "드라이브 루트": Path(fake_home.anchor), ".claude": fake_home / ".claude", ".claude 안": inside}
+    for label, p in bad.items():
+        for allow in (False, True):                               # allow_nonempty 로도 못 넘는다
+            _, err, text = s.call("set_task_folder", path=str(p), allow_nonempty=allow)
+            assert err and ("home" in text or "claude_home" in text), (label, text)
+    assert sorted(x.name for x in fake_home.iterdir()) == [".claude"] and list((fake_home / ".claude").iterdir()) == [inside]
+    assert _tree(inside) == [] and _saved_folder(d) is None and not (fake_home.parent / ".mcp.json").exists()
+    # 홈 안의 보통 폴더는 된다
+    ok = fake_home / "Desktop" / "PFA test"
+    ok.mkdir(parents=True)
+    assert s.ok("set_task_folder", path=str(ok))["folder_state"] == "ok"
+    # 같은 규칙이 write_task_folder 에도 있다(명령줄·앱 모두)
+    with pytest.raises(connect.ConnectError) as e:
+        connect.write_task_folder(fake_home, overwrite=True)
+    assert e.value.code == "home" and not (fake_home / ".mcp.json").exists()
+
+
+def test_set_task_folder_other_refusals_write_nothing(tmp_path, fake_home):
+    d = M.make_data_dir(tmp_path / "pfa")
+    s = M.Session(d)
+    foreign = tmp_path / "foreign"
+    (foreign / ".claude").mkdir(parents=True)
+    (foreign / ".claude" / "settings.json").write_text('{"permissions": {"allow": ["Bash"]}}', encoding="utf-8")
+    for label, p, code in (("상대 경로", "relative/folder", "bad_path"), ("없는 폴더", str(tmp_path / "nope"), "missing_folder"),
+                           ("데이터 폴더", str(d), "data_dir"), ("데이터 폴더 안", str(d / "sub"), "data_dir"), ("foreign", str(foreign), "foreign")):
+        _, err, text = s.call("set_task_folder", path=p)
+        assert err and code in text, (label, text)
+    assert not (tmp_path / "nope").exists() and not (d / "sub").exists() and not (d / ".mcp.json").exists()
+    assert _tree(foreign) == [".claude", ".claude/settings.json"] and _saved_folder(d) is None
+    # foreign 은 비어 있지 않음보다 먼저 거절한다(allow_nonempty 로도 못 넘는다)
+    _, err, text = s.call("set_task_folder", path=str(foreign), allow_nonempty=True)
+    assert err and "foreign" in text and s.cfg.changes.read() == []
+
+
+def test_set_task_folder_nonempty_is_a_refusal_result_until_allowed(tmp_path, fake_home):
+    d = M.make_data_dir(tmp_path / "pfa")
+    s = M.Session(d)
+    work = tmp_path / "project"
+    (work / "src").mkdir(parents=True)
+    (work / "notes.txt").write_text("x", encoding="utf-8")
+    r = s.ok("set_task_folder", path=str(work))                    # 오류가 아니라 읽고 사용자에게 물을 수 있는 응답
+    assert r["changed"] is False and r["refused"] is True and r["reason"] == "not_empty" and sorted(r["contents"]) == ["notes.txt", "src"]
+    for needle in ("8개", "읽기·명령 실행을 못", "빈 폴더를 새로 만들어", "PFA 설정해 줘", "allow_nonempty=true"):
+        assert needle in r["message"], needle
+    assert _tree(work) == ["notes.txt", "src"] and _saved_folder(d) is None and s.cfg.changes.read() == []
+    r2 = s.ok("set_task_folder", path=str(work), allow_nonempty=True)
+    assert r2["changed"] is True and r2["folder_state"] == "ok" and _saved_folder(d) == str(work)
+    assert _tree(work) == [".claude", ".claude/settings.json", ".mcp.json", "notes.txt", "src"]
+    # 이미 정한 폴더를 다시 불러도 비어 있지 않다고 다시 거절하지 않는다(멱등)
+    assert s.ok("set_task_folder", path=str(work))["changed"] is False
+    # PFA 가 쓴 두 파일과 그것만 든 .claude 만 있는 폴더는 비어 있는 것으로 본다. .claude 안에 다른 것이 있으면 아니다
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    connect.write_task_folder(mine)
+    assert s.ok("set_task_folder", path=str(mine))["folder_state"] == "ok"
+    other = tmp_path / "other"
+    (other / ".claude").mkdir(parents=True)
+    (other / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
+    r3 = s.ok("set_task_folder", path=str(other))
+    assert r3["refused"] is True and r3["contents"] == [".claude/settings.local.json"] and not (other / ".mcp.json").exists()
+
+
+def test_set_task_folder_cleans_only_pfa_files_of_the_previous_folder(tmp_path, fake_home):
+    d = M.make_data_dir(tmp_path / "pfa")
+    s = M.Session(d)
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "keep.txt").write_text("x", encoding="utf-8")
+    s.ok("set_task_folder", path=str(a), allow_nonempty=True)
+    r = s.ok("set_task_folder", path=str(b))
+    assert r["previous_folder"] == setup._home_masked(a) and r["removed_from_previous"] == 2 and _saved_folder(d) == str(b)
+    assert _tree(a) == ["keep.txt"] and _tree(b) == [".claude", ".claude/settings.json", ".mcp.json"]
+    # 앞 폴더에 사용자가 넣은 자기 설정이 있으면 지우지 않는다
+    mine = '{"mcpServers": {"mine": {}}}'
+    (b / ".mcp.json").write_text(mine, encoding="utf-8")
+    c = tmp_path / "c"
+    c.mkdir()
+    r = s.ok("set_task_folder", path=str(c))
+    assert r["removed_from_previous"] == 1 and (b / ".mcp.json").read_text(encoding="utf-8") == mine and not (b / ".claude").exists()
+
+
+def test_choose_task_folder_function_directly(tmp_path, fake_home):
+    class Mem:
+        def __init__(self): self.v = {}
+        def get(self, k, default=None): return self.v.get(k, default)
+        def put(self, k, v): self.v[k] = v
+    st = Mem()
+    w = tmp_path / "w"
+    w.mkdir()
+    (w / "x.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(connect.ConnectError) as e:
+        connect.choose_task_folder(st, w, data_dir=tmp_path / "pfa-data", allow_nonempty=False)
+    assert e.value.code == "not_empty" and st.v == {}
+    r = connect.choose_task_folder(st, str(w), data_dir=tmp_path / "pfa-data")
+    assert st.v == {connect.TASK_FOLDER_KEY: str(w)} and r["previous"] is None and r["removed"] == [] and len(r["files"]) == 2
+    for bad, code in (("", "bad_path"), (fake_home, "home"), (tmp_path / "zz", "missing_folder")):
+        with pytest.raises(connect.ConnectError) as e:
+            connect.choose_task_folder(st, bad, data_dir=tmp_path / "pfa-data")
+        assert e.value.code == code

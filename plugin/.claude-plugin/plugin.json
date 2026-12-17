@@ -1,7 +1,7 @@
 {
   "name": "pfa",
   "description": "PFA 설치·설정 안내와 PFA 도구(브리핑 읽기·요약 저장·글 검색·관심 종목 설정). Windows 전용",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "author": { "name": "Nagnero" },
   "repository": "https://github.com/Nagnero/pfa-telegram-briefing",
   "license": "MIT",

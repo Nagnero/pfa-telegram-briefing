@@ -1,12 +1,15 @@
 """쓰는 도구의 본문. 쓰기 연결(마이그레이션 없음)을 받는다. 설정을 바꾸는 도구는 바꾸기 전·후 값을 변경 기록에 남기고 undo_change 가 되돌린다.
+예약 작업 폴더(set_task_folder)는 되돌리기를 지원하지 않는다(같은 값으로 다시 불러도 안전하다).
 텔레그램 로그인·API 키, AI 계정, 웹훅 주소를 바꾸는 도구는 없다(open_settings 로 PFA 창을 띄운다). 채널 번호·상대를 받는 도구도 없다."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from .. import briefing, catalog, filelock, schedule, settings, tagging, taskjob
 from ..store import Store, now_iso
+from . import connect, setup
 from .config import OPEN_TARGETS, Config
 from .runtime import ToolFail
 from .shape import clip, kst_iso, name
@@ -230,6 +233,49 @@ def set_summarizer(cfg: Config, st: Store, value: str) -> dict:
     out.update(changed=True, change_id=rec["id"])
     if value == "mcp":
         out["next"] = "Claude 예약 작업이 필요합니다. get_setup_status 의 scheduled_task 에 든 시각과 지시문을 쓰세요."
+    return out
+
+
+# ───────────────────────── set_task_folder ─────────────────────────
+NOT_EMPTY_MESSAGE = ("이 폴더를 예약 작업 폴더로 하면 이 폴더에서 여는 Claude 는 PFA 브리핑 도구 8개만 쓰고 파일 읽기·명령 실행을 못 한다. "
+                     "다른 일에 쓰는 폴더면 빈 폴더를 새로 만들어 그 폴더에서 Claude 를 열고 다시 'PFA 설정해 줘'라고 하면 된다. "
+                     "그래도 이 폴더를 쓰겠다고 사용자가 답하면 allow_nonempty=true 로 다시 부른다.")
+TASK_FOLDER_NOTICE = ("지금부터 이 폴더의 대화는 PFA 브리핑 도구 8개만 쓰고 파일·명령 도구(Bash·Read 등)는 막힌다(지금 대화에도 곧바로 적용될 수 있다). "
+                      "폴더 안을 파일 도구로 확인하려 하지 말고 이 응답을 믿는다. 이 응답의 scheduled_task 로 곧바로 예약 작업을 만든다. "
+                      "설정을 바꾸려면 PFA 창이나 다른 폴더의 Claude 대화에서 한다.")
+
+
+def set_task_folder(cfg: Config, st: Store, path: str, allow_nonempty: bool) -> dict:
+    """지금 대화의 작업 폴더를 Claude 예약 작업 폴더로 정한다(앱의 폴더 고르기와 같은 함수 connect.choose_task_folder).
+    비어 있지 않은 폴더는 allow_nonempty 가 아니면 쓰지 않고 거절 결과(refused, reason=not_empty)를 돌려준다. 그 밖의 거절은 오류 문장.
+    성공하면 scheduled_task 를 통째로 돌려준다: 이 폴더의 대화에서는 일반 모드 도구(get_setup_status)가 사라질 수 있다."""
+    prev_raw = st.get(connect.TASK_FOLDER_KEY, None)
+    prev = Path(prev_raw) if isinstance(prev_raw, str) and prev_raw else None
+    try:
+        asked = Path(str(path).strip())
+        was_ok = bool(prev is not None and asked.is_absolute() and connect.same_folder(prev, asked) and connect.task_folder_state(prev) == "ok")
+    except OSError:
+        was_ok = False
+    try:
+        r = connect.choose_task_folder(st, path, data_dir=cfg.paths.data_dir, allow_nonempty=allow_nonempty)
+    except connect.ConnectError as e:
+        if e.code == "not_empty":
+            return {"changed": False, "refused": True, "reason": "not_empty", "folder": setup._home_masked(Path(str(path).strip())),
+                    "contents": e.detail.get("contents", []), "more": e.detail.get("more", 0), "message": NOT_EMPTY_MESSAGE, "count": 0}
+        raise ToolFail(f"예약 작업 폴더로 정하지 못했습니다({e.code}): {e}") from None
+    folder = Path(r["folder"])
+    state = connect.task_folder_state(folder)
+    out: dict[str, Any] = {"changed": not was_ok, "folder": setup._home_masked(folder), "folder_state": state,
+                           "previous_folder": setup._home_masked(Path(r["previous"])) if r["previous"] and not connect.same_folder(Path(r["previous"]), folder) else None,
+                           "files": [".mcp.json", ".claude\\settings.json"], "notice": TASK_FOLDER_NOTICE,
+                           "scheduled_task": setup.scheduled_task_info(cfg, settings.read_brief_settings(st)["time"], schedule.read_summarizer(st), str(folder)),
+                           "count": 1}
+    if out["previous_folder"]:
+        out["removed_from_previous"] = len(r["removed"])
+    if not was_ok:
+        rec = cfg.changes.add("set_task_folder", "task_folder", f"예약 작업 폴더 {setup._home_masked(prev) if prev else '없음'} → {out['folder']}",
+                              {"folder": str(prev) if prev else None}, {"folder": str(folder)}, now=cfg.now())
+        out["change_id"] = rec["id"]
     return out
 
 

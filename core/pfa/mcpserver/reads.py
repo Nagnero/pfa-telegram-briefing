@@ -85,7 +85,7 @@ def _brief_head(cfg: Config, st: Store, run_id: int) -> dict:
     return {"id": r["id"], "status": r["status"], "trigger": r["trigger"], "window_start": kst_iso(r["window_start"]),
             "window_end": kst_iso(r["window_end"]), "created_at": kst_iso(made),
             "date": date, "is_today": date is not None and date == _kst_date(now_iso(cfg.now())),
-            "summarized_by": r["backend"], "awaiting_summary": bool(stats.get("awaiting_summary")) or r["error"] == schedule.AWAITING_SUMMARY,
+            "summarized_by": r["backend"], "awaiting_summary": briefing.is_awaiting_summary(stats, r["error"]),
             "error": clip(cfg.scrub.text(r["error"]), 200) if r["error"] else None,
             "stats": {"posts_in_range": stats.get("messages_in", 0), "clusters": stats.get("clusters", 0)}}
 
@@ -242,6 +242,13 @@ def _get_briefing(cfg: Config, st: Store, briefing_id: int | None, section: str 
     # 요약이 없다: 요약 전 재료(앱이 AI 에 넘기는 것과 같은 길)
     cap = int(settings.load_interests(cfg.paths.interests).get("briefing_items") or 10)
     mat = briefing.material_for_run(st, rid, cap)
+    if not mat.sent_groups:
+        # 요약할 재료가 하나도 없다(글이 없거나 관심사에 맞는 글이 없다: 앱이 AI 에 넘기는 것과 같은 기준). 저장할 것이 없다
+        head["awaiting_summary"] = False
+        return {"mode": "empty", "briefing": head, "part": 1, "parts": 1, "groups": [], "count": 0, "awaiting_summary": False,
+                "nothing_to_summarize": True, "section_filter": section,
+                "message": ("이 브리핑에는 요약할 글이 없습니다(범위 안의 글 %d건, 관심사에 맞아 요약에 넘길 묶음 0개). "
+                            "저장할 요약이 없으므로 save_summary 를 부르지 않고, 이 사실만 알리고 끝내세요." % head["stats"]["posts_in_range"])}
     groups = [_group_view(g, mat.titles) for g in mat.sent_groups]
     if section:
         groups = [g for g in groups if g["section"] == section]

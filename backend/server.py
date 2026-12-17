@@ -2297,8 +2297,8 @@ async def api_collector():
             "last": {"at": last.get("at"), "result": last.get("result"), "run_id": last.get("run_id")} if last else None}
 
 
-# 9-2. Claude 연결: .mcpb(Claude Desktop 이 열면 설치 창) + 예약 작업 전용 폴더. 만드는 일은 core/pfa/mcpserver/connect.py
-CONNECT_LOCK = threading.Lock()     # '연결'과 '예약 작업 폴더' 바꾸기가 같은 폴더를 동시에 만지지 않게
+# 9-2. Claude 연결: Claude 데스크톱 설치 파일(.mcpb, 열면 설치 창) + 예약 작업 폴더(PFA 설정 파일 두 개). 만드는 일은 core/pfa/mcpserver/connect.py
+CONNECT_LOCK = threading.Lock()     # '설치 창 열기'와 '예약 작업 폴더' 바꾸기가 같은 폴더를 동시에 만지지 않게
 CONNECT_LAST_KEY = "connect_last"   # 저장소 설정: {"opened": bool} — 마지막 '연결'에서 .mcpb 를 열었는가(열지 못하면 false)
 
 
@@ -2328,16 +2328,6 @@ def task_folder(st: Store) -> Path | None:
     return Path(v) if isinstance(v, str) and v else None
 
 
-def _same_folder(a: Path, b: Path) -> bool:
-    """같은 폴더를 가리키나(대소문자·구분자·연결을 풀어 비교). 풀지 못하면 글자로 비교한다."""
-    def norm(p: Path) -> str:
-        try:
-            return os.path.normcase(str(p.resolve()))
-        except OSError:
-            return os.path.normcase(os.path.abspath(str(p)))
-    return norm(a) == norm(b)
-
-
 def _mtime_iso(p: Path) -> str | None:
     try:
         return datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
@@ -2364,8 +2354,8 @@ async def api_connect():
 
 @app.post("/api/connect")
 async def api_connect_make():
-    """연결 파일(.mcpb)을 만들어 연다. 열지 못하면 오류가 아니라 opened=false 로 돌려준다.
-    예약 작업 폴더는 여기서 만들지 않는다(사용자가 고른다). 이미 고른 폴더가 있으면 그 폴더의 연결 파일만 지금 설치 위치에 맞춰 다시 쓴다:
+    """Claude 데스크톱 설치 파일(.mcpb)을 만들어 연다. 열지 못하면 오류가 아니라 opened=false 로 돌려준다.
+    예약 작업 폴더는 여기서 만들지 않는다(사용자가 고른다). 이미 고른 폴더가 있으면 그 폴더의 PFA 설정 파일만 지금 설치 위치에 맞춰 다시 쓴다:
     PFA 가 만든 파일(또는 빠진 파일)만 쓰고, 사용자가 그 폴더에 넣은 다른 Claude 설정은 덮어쓰지 않는다(그때는 폴더 상태가 foreign 으로 남는다)."""
     st = store()
     mcpb = mcpb_path()
@@ -2379,7 +2369,7 @@ async def api_connect_make():
             try:
                 pfa_connect.write_task_folder(folder, data_dir=DATA_DIR)
             except (pfa_connect.ConnectError, OSError):
-                log.warning("예약 작업 폴더의 연결 파일을 다시 쓰지 못함", exc_info=True)   # 연결 파일(.mcpb)은 그대로 만든다
+                log.warning("예약 작업 폴더의 PFA 설정 파일을 다시 쓰지 못함", exc_info=True)   # 설치 파일(.mcpb)은 그대로 만든다
         try:
             pfa_connect.write_mcpb(mcpb, data_dir=DATA_DIR)
         except pfa_connect.ConnectError as e:
@@ -2396,35 +2386,19 @@ async def api_connect_make():
 
 @app.post("/api/connect/folder")
 async def api_connect_folder_set(request: Request):
-    """사용자가 고른 폴더를 예약 작업 폴더로 정한다: 그 폴더에 연결 파일 두 개를 쓰고 경로를 저장한다.
-    PFA 가 만들지 않은 Claude 설정이 이미 있는 폴더, 데이터 폴더와 겹치는 폴더는 거절한다(400). 이미 고른 폴더를 다시 골라도 같은 규칙이다(덮어쓰지 않는다).
-    다른 폴더로 바꾸면 앞 폴더에서 PFA 가 만든 연결 파일 두 개를 지운다(앞 폴더가 PFA 에 닿은 채로 남지 않게. 다른 파일은 그대로 둔다)."""
+    """사용자가 고른 폴더를 예약 작업 폴더로 정한다: 그 폴더에 PFA 설정 파일 두 개를 쓰고 경로를 저장한다(MCP 도구 set_task_folder 와 같은 함수 connect.choose_task_folder).
+    PFA 가 만들지 않은 Claude 설정이 이미 있는 폴더, 데이터 폴더와 겹치는 폴더, 홈 폴더(와 그 위 폴더)·~/.claude 안은 거절한다(400). 이미 고른 폴더를 다시 골라도 같은 규칙이다(덮어쓰지 않는다).
+    창에서 사용자가 직접 고른 것이므로 비어 있지 않은 폴더도 받는다. 다른 폴더로 바꾸면 앞 폴더에서 PFA 가 만든 설정 파일 두 개를 지운다(다른 파일은 그대로 둔다)."""
     data = await read_json(request)
     raw = str(data.get("path") or "").strip()
-    if not raw or len(raw) > 1000:
-        raise ApiError(400, "폴더 경로 없음")
-    folder = Path(raw)
-    if not folder.is_absolute():
-        raise ApiError(400, "폴더 경로 오류")
     st = store()
 
     def work() -> None:
-        with CONNECT_LOCK:   # '연결'이 앞 폴더에 파일을 다시 쓰는 것과 겹치지 않게, 쓰기·저장·앞 폴더 정리를 한 번에
-            cur = task_folder(st)
-            write_folder()
-            st.put(pfa_connect.TASK_FOLDER_KEY, str(folder))
-            if cur is not None and not _same_folder(cur, folder):
-                pfa_connect.remove_task_folder(cur)
-
-    def write_folder() -> None:
-        if not folder.is_dir():
-            raise ApiError(400, "없는 폴더")
-        try:
-            pfa_connect.write_task_folder(folder, data_dir=DATA_DIR)
-        except pfa_connect.ConnectError as e:
-            raise ApiError(400, str(e))
-        except OSError:
-            raise ApiError(400, "폴더에 쓰지 못함")
+        with CONNECT_LOCK:   # '설치 창 열기'가 앞 폴더에 파일을 다시 쓰는 것과 겹치지 않게, 쓰기·저장·앞 폴더 정리를 한 번에
+            try:
+                pfa_connect.choose_task_folder(st, raw, data_dir=DATA_DIR, allow_nonempty=True)
+            except pfa_connect.ConnectError as e:
+                raise ApiError(400, str(e))
     await asyncio.to_thread(work)
     return await asyncio.to_thread(connect_state, st)
 

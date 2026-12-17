@@ -499,18 +499,19 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
     // 브리핑 시각을 바꾸면 작업을 새 시각으로 다시 등록한다
     await api(w3, 'POST', '/api/settings/briefing', { time: '06:15', skip_closed: false });
     check('core.summarizer.time-change-reregisters', tasks()['PFA-collector']?.time === '06:15', tasks());
-    // 정한 시각이 지난 것으로 만들면 앱의 일정이 요약 없는 브리핑을 저장한다(요약 담당 mcp: AI 를 부르지 않는다)
+    // 정한 시각이 되면 앱의 일정이 요약 없는 브리핑을 저장한다(요약 담당 mcp: AI 를 부르지 않는다).
+    // 바꾼 시각은 다음 번부터라(바꾼 순간 이미 지난 시각으로는 만들지 않는다) 곧 올 시각(10~70초 뒤의 분)으로 바꾸고 기다린다
     const llmBefore = (await api(w3, 'GET', '/api/diagnostics')).data.llm_24h.calls;
     // 다시 켠 코어의 가짜 텔레그램은 번호를 처음부터 매기므로 앞서 읽은 번호를 넘는 만큼 넣는다(안 그러면 이미 읽은 글로 본다)
     fs.rmSync(FEED, { force: true });
     feed(Array.from({ length: 14 }, (_, i) => ({ channel: 'yeouido_note', text: `가람조선, 도크 증설 공시 ${i + 1}
 가람조선은 도크 ${i + 1}기를 ${1000 + i * 10}억 원에 증설한다고 공시했다.` })));
-    const kst = new Date(Date.now() + 9 * 3600_000 - 60_000);
+    const kst = new Date(Date.now() + 9 * 3600_000 + 70_000);
     const hhmm = `${String(kst.getUTCHours()).padStart(2, '0')}:${String(kst.getUTCMinutes()).padStart(2, '0')}`;
     await api(w3, 'POST', '/api/settings/briefing', { time: hhmm });
     let awaiting = null;
     const t3 = Date.now();
-    while (Date.now() - t3 < 90_000 && !awaiting) {
+    while (Date.now() - t3 < 180_000 && !awaiting) {
       const b = (await api(w3, 'GET', '/api/briefings')).data;
       const r = (b.runs || []).find((x) => x.status === 'ready_degraded');
       if (r && !b.job) awaiting = r;

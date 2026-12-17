@@ -1,4 +1,4 @@
-"""MCPServer 만들기: 도구 등록(제한 모드면 설정 변경 도구 여섯 개를 등록하지 않는다)과 서버 안내문."""
+"""MCPServer 만들기: 도구 등록(제한 모드면 설정 변경 도구를 등록하지 않는다)과 서버 안내문."""
 from __future__ import annotations
 
 from typing import Annotated, Literal
@@ -32,6 +32,7 @@ INSTRUCTIONS = """PFA: 사용자가 구독한 텔레그램 채널의 글을 이 
 설정과 기록
 - 관심 종목·브리핑 설정·채널·숨김은 사용자가 요청할 때만 바꾸고, 바꾼 내용을 그대로 알린다. 잘못 바꿨으면 undo_change. 제한 모드에서는 이 도구들이 없다.
 - 항목 평가는 rate_item(useful / irrelevant / more).
+- 요약 담당을 Claude 예약 작업으로 정했으면 예약 작업 폴더는 지금 대화의 작업 폴더를 기본으로 set_task_folder 로 정한다(사용자에게 먼저 알린다). 성공하면 그 폴더의 대화에서는 일반 모드 도구와 Bash·Read 같은 도구가 막힐 수 있으니, 응답의 scheduled_task 로 곧바로 예약 작업을 만들고 파일 도구로 확인하려 하지 않는다. 비어 있지 않은 폴더라 거절되면 응답의 안내대로 사용자에게 묻는다.
 - 텔레그램 로그인·API 키, AI 계정, 알림 웹훅 주소는 이 도구들로 바꿀 수 없다. 필요하면 open_settings 로 PFA 창을 열어 사용자가 직접 하게 한다.
 - 이 서버에는 무언가를 밖으로 보내는 도구가 없다."""
 
@@ -175,6 +176,16 @@ def build_server(cfg: Config) -> MCPServer:
         def set_summarizer(value: Annotated[Literal["app", "mcp"], Field(description="app: 이 PC 의 AI(Claude Code·Codex)로 PFA 가 요약 / mcp: Claude 예약 작업이 요약")]) -> CallToolResult:
             """요약 담당을 바꾼다(앱 설정 화면의 '요약 담당'과 같은 저장). 어느 값이든 수집기를 브리핑 시각에 Windows 작업 스케줄러에 등록한다(PFA 가 꺼져 있어도 그 시각에 돈다: app 이면 요약까지, mcp 면 요약 없는 브리핑). 응답에 수집기 예약 상태. 변경 기록에 남고 undo_change 로 되돌린다."""
             return run_tool(cfg, "set_summarizer", lambda st: writes.set_summarizer(cfg, st, value), write=True)
+
+        @mcp.tool(title="예약 작업 폴더 정하기", annotations=_write(True, True))
+        def set_task_folder(
+            path: Annotated[str, Field(description="지금 대화의 작업 폴더(절대 경로). 이미 있는 폴더여야 한다(만들지 않는다). 사용자 홈 폴더·그 위 폴더·~/.claude 안은 언제나 거절한다", min_length=1, max_length=1000)],
+            allow_nonempty: Annotated[bool, Field(description="비어 있지 않은 폴더도 쓴다. 거절 응답(reason=not_empty)을 사용자에게 알려 사용자가 쓰겠다고 답한 뒤에만 true")] = False,
+        ) -> CallToolResult:
+            """Claude 예약 작업 폴더를 정한다(앱의 '예약 작업 폴더' 고르기와 같은 일): 그 폴더에 PFA 설정 파일 두 개(.mcp.json, .claude\\settings.json)를 쓰고 경로를 저장하며, 앞 폴더가 따로 있었으면 거기서 PFA 가 만든 두 파일만 지운다.
+            이후 그 폴더에서 여는 Claude 는 PFA 브리핑 도구 8개만 쓰고 파일·명령 도구는 막힌다(지금 대화에도 곧바로 적용될 수 있다). 성공하면 scheduled_task(시각·반복·지시문)를 그대로 돌려주니 그것으로 바로 예약 작업을 만든다.
+            비어 있지 않은 폴더는 쓰지 않고 거절 응답을 준다. 되돌리기는 없고, 같은 값으로 다시 불러도 안전하다."""
+            return run_tool(cfg, "set_task_folder", lambda st: writes.set_task_folder(cfg, st, path, allow_nonempty), write=True)
 
         @mcp.tool(title="채널 켜고 끄기", annotations=_write(False, True))
         def set_channels(

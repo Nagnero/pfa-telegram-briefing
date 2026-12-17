@@ -12,7 +12,7 @@ from typing import Any
 import yaml
 
 from . import briefing, catalog, filelock, fsutil, schedule, tagging
-from .store import Store
+from .store import Store, now_iso
 
 log = logging.getLogger("pfa.settings")
 
@@ -155,12 +155,16 @@ def read_brief_settings(st: Store) -> dict:
             "skip_closed": bool(st.get("skip_closed", True))}
 
 
-def save_brief_settings(st: Store, data: dict) -> None:
-    """time(HH:MM), skip_closed(주말·휴장일에는 정한 시각 브리핑을 만들지 않음) 중 보낸 것만 바꾼다."""
+def save_brief_settings(st: Store, data: dict, now: datetime | None = None) -> None:
+    """time(HH:MM), skip_closed(주말·휴장일에는 정한 시각 브리핑을 만들지 않음) 중 보낸 것만 바꾼다.
+    시각이 실제로 바뀌면 그 순간을 남긴다(schedule.TIME_CHANGED_KEY): 바꾼 시각은 다음 번부터라서, 그 순간 이전의 칸은 만들 차례가 아니다.
+    앱 화면·MCP(update_briefing_settings·undo_change)가 모두 여기로 시각을 쓰므로 한 곳에서 처리된다."""
     if "time" in data:
         t = str(data.get("time") or "").strip()
         if not schedule.TIME_RE.match(t):
             raise SettingsError(400, "시각 형식 00:00–23:59")
+        if t != read_brief_settings(st)["time"]:
+            st.put(schedule.TIME_CHANGED_KEY, now_iso(now))
         st.put("brief_time", t)
     if "skip_closed" in data:
         if not isinstance(data["skip_closed"], bool):

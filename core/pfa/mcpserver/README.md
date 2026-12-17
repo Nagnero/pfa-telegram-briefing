@@ -16,7 +16,7 @@ python -m pfa.mcpserver [--restricted] [--data-dir 폴더] [--log-file 파일]
 
 | 인자 | 뜻 |
 |---|---|
-| `--restricted` | 제한 모드(예약 실행용). 일반 모드에만 있는 도구 여덟 개(설정을 바꾸는 일곱 개 `update_interests`, `update_briefing_settings`, `set_channels`, `unmute`, `undo_change`, `open_settings`, `set_summarizer` 와 설정 안내 `get_setup_status`)와 prompt `pfa_setup` 을 등록하지 않는다. 호출하면 "Unknown tool". 도구는 일반 16개, 제한 8개 |
+| `--restricted` | 제한 모드(예약 실행용). 일반 모드에만 있는 도구 아홉 개(설정을 바꾸는 여덟 개 `update_interests`, `update_briefing_settings`, `set_channels`, `unmute`, `undo_change`, `open_settings`, `set_summarizer`, `set_task_folder` 와 설정 안내 `get_setup_status`)와 prompt `pfa_setup` 을 등록하지 않는다. 호출하면 "Unknown tool". 도구는 일반 17개, 제한 8개 |
 | `--data-dir` | 데이터 폴더. 없으면 환경변수 `PFA_DATA_DIR`, 그것도 없으면 `%LOCALAPPDATA%\PFA` (`pfa.paths`). 주면 관심 지도(`interests.yaml`)도 그 폴더에서 정한다(`PFA_INTERESTS_PATH` 보다 먼저). 없는 폴더를 주면 폴더도 기록 파일도 만들지 않고 오류만 낸다 |
 | `--log-file` | 로그 파일(UTF-8). 없으면 stderr. 글 본문·질문은 로그에 쓰지 않는다 |
 
@@ -29,8 +29,8 @@ PFA 는 사용자의 `~/.claude` 나 Claude Desktop 설정을 스스로 건드�
 
 ```
 python -m pfa.mcpserver.connect print [--restricted] [--data-dir 폴더]   # 설정 JSON + Claude Code 등록 한 줄
-python -m pfa.mcpserver.connect task-folder --out 폴더 [--overwrite]      # 고른 폴더를 예약 작업 폴더로(아래). --out 은 꼭 준다(기본 자리가 없다)
-python -m pfa.mcpserver.connect mcpb --out pfa.mcpb                      # Claude Desktop 설치 묶음
+python -m pfa.mcpserver.connect task-folder --out 폴더 [--overwrite]      # 고른 폴더에 PFA 설정 파일 두 개(예약 작업 폴더, 아래). --out 은 꼭 준다(기본 자리가 없다)
+python -m pfa.mcpserver.connect mcpb --out pfa.mcpb                      # Claude 데스크톱 설치 파일(.mcpb)
 ```
 
 `print` 가 내는 JSON(`{"mcpServers": {"pfa": {"command", "args", "env"}}}`)이 `claude_desktop_config.json` 의 `mcpServers` 에 들어갈 꼴이다. 값은 PC 마다 다르다(`command` = 이 PC 의 `python.exe`, `env.PYTHONPATH` = 이 저장소의 `core`).
@@ -47,7 +47,7 @@ claude mcp add-json -s user pfa "{\"type\":\"stdio\",\"command\":\"…python.exe
 
 ### Claude Desktop
 
-1. **설치 묶음(`.mcpb`)**: `connect mcpb --out pfa.mcpb` 로 만든 파일을 Claude Desktop 에서 열면 설치 창이 뜬다. 묶음에는 `manifest.json`(MCPB 0.3, `server.type = "python"`, `mcp_config.command` = 이 PC 의 `python.exe`)과 규격이 요구하는 자리표시자 `server/entry.py` 뿐이다. **서버 코드는 묶음에 없고** 이 PC 의 `pfa` 를 가리키므로 PC 마다 다시 만들어야 하고 PFA 를 옮기면 다시 설치해야 한다(규격: `mcp_config.command` 는 실행할 명령이면 되고 묶음 안의 파일이어야 한다는 말이 없다. `entry_point` 는 필수 필드라 자리표시자 파일을 둔다). `npx @anthropic-ai/mcpb validate` 를 통과한다. 실제 Claude Desktop 에서 설치해 보지는 못했다.
+1. **Claude 데스크톱 설치 파일(`.mcpb`)**: `connect mcpb --out pfa.mcpb` 로 만든 파일을 Claude Desktop 에서 열면 설치 창이 뜬다. 묶음에는 `manifest.json`(MCPB 0.3, `server.type = "python"`, `mcp_config.command` = 이 PC 의 `python.exe`)과 규격이 요구하는 자리표시자 `server/entry.py` 뿐이다. **서버 코드는 묶음에 없고** 이 PC 의 `pfa` 를 가리키므로 PC 마다 다시 만들어야 하고 PFA 를 옮기면 다시 설치해야 한다(규격: `mcp_config.command` 는 실행할 명령이면 되고 묶음 안의 파일이어야 한다는 말이 없다. `entry_point` 는 필수 필드라 자리표시자 파일을 둔다). `npx @anthropic-ai/mcpb validate` 를 통과한다. 실제 Claude Desktop 에서 설치해 보지는 못했다.
 2. **설정 파일 직접 고치기(대안)**: `connect.write_desktop_config(경로)` 가 `mcpServers.pfa` 만 더하거나 바꾼다(다른 항목은 그대로, 쓰기 전 옆에 `….pfa-backup-<시각>` 사본, JSON 이 깨져 있으면 고치지 않고 오류). 후보 위치는 `connect.desktop_config_candidates()`(일반 판 `%APPDATA%\Claude\`, 스토어 판 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`). 고친 뒤 Desktop 을 완전히 다시 시작한다.
 
 ### 처음 쓰는 사람의 설정
@@ -58,7 +58,23 @@ claude mcp add-json -s user pfa "{\"type\":\"stdio\",\"command\":\"…python.exe
 
 Claude Desktop 예약 작업에는 작업별 도구 허용 목록이 없다. 사용자가 고른 폴더를 예약 작업 폴더로 삼아 **그 폴더에서만** PFA 서버를 `--restricted` 로 등록하고, 셸·웹·파일 쓰기를 거부 규칙으로 막는다.
 
-폴더 자리는 PFA 가 정하지 않는다. 사용자가 앱(설정 > 브리핑 > `예약 작업 폴더`의 `선택`)에서 고르고, 고른 경로는 저장소 설정 `task_folder` 에 남는다(`get_setup_status` 의 `task_folder` 단계와 `scheduled_task.folder` 가 이 값을 본다). 명령줄은 `python -m pfa.mcpserver.connect task-folder --out <폴더>`(코드: `connect.write_task_folder`). 그 폴더에 아래 두 파일만 쓰고 다른 파일은 건드리지 않는다. 두 파일 가운데 PFA 가 만들지 않은 것이 이미 있으면 거절한다(남의 Claude 설정에 거부 규칙을 덮어쓰지 않는다). 데이터 폴더 안이거나 데이터 폴더를 품은 곳도 거절한다.
+폴더 자리는 PFA 가 정하지 않는다. 기본은 **설정을 돕는 Claude 대화의 작업 폴더**다: Claude 가 `set_task_folder(path=<그 폴더의 절대 경로>)` 를 부른다(아래). 작업 폴더가 없는 대화면 사용자가 앱(설정 > 브리핑 > `예약 작업 폴더`의 `선택`)에서 고른다. 어느 쪽이든 같은 함수(`connect.choose_task_folder`)가 PFA 설정 파일 두 개를 쓰고, 고른 경로를 저장소 설정 `task_folder` 에 남기고, 앞 폴더가 따로 있었으면 거기서 PFA 가 만든 두 파일만 지운다(`get_setup_status` 의 `task_folder` 단계와 `scheduled_task.folder` 가 이 값을 본다). 명령줄은 `python -m pfa.mcpserver.connect task-folder --out <폴더>`(코드: `connect.write_task_folder`). 그 폴더에 아래 두 파일만 쓰고 다른 파일은 건드리지 않는다. 폴더는 만들지 않는다(없으면 거절).
+
+언제나 거절하는 곳(앱의 폴더 고르기도 같다. `allow_nonempty` 로도 못 넘는다): 절대 경로가 아닌 값(`bad_path`), 없는 폴더(`missing_folder`), 사용자 홈 폴더 자체·홈의 위 폴더·드라이브 루트(`home`), `~/.claude` 안(`claude_home`), PFA 데이터 폴더와 겹치는 곳(`data_dir`), 폴더 안의 `.claude` 가 폴더 밖을 가리키는 연결(`bad_path`), 두 파일 가운데 PFA 가 만들지 않은 것이 이미 있는 폴더(`foreign`: 남의 Claude 설정에 거부 규칙을 덮어쓰지 않는다), 쓰지 못함(`write_failed`).
+
+### `set_task_folder`(일반 모드에만)
+
+인자 `path`(지금 대화의 작업 폴더, 절대 경로), `allow_nonempty`(기본 false). 폴더에 PFA 가 쓴 두 파일과 그것만 든 `.claude` 말고 다른 것이 있으면(`not_empty`) `allow_nonempty=false` 일 때 쓰지 않고 **오류가 아니라 거절 응답**을 준다: `{"changed": false, "refused": true, "reason": "not_empty", "folder", "contents": [...], "message": "이 폴더를 예약 작업 폴더로 하면 … 사용자가 답하면 allow_nonempty=true 로 다시 부른다."}`. 앱의 폴더 고르기는 사용자가 직접 고른 것이라 비어 있지 않아도 받는다. 이미 정한 폴더를 다시 부르면 같은 값으로 다시 쓴다(멱등, 비어 있는지 다시 보지 않는다). 변경 기록에 남지만 `undo_change` 로 되돌리지는 못한다.
+
+성공 응답은 `scheduled_task` 를 통째로 담는다(시각 `time_local`·반복·`instructions`·`must_be_local`): 이 폴더의 대화에서는 거부 규칙이 곧바로 적용돼 `get_setup_status` 같은 일반 모드 도구와 Bash·Read 가 사라질 수 있으므로, Claude 가 이 응답만으로 곧바로 예약 작업을 만들 수 있게 한 것이다.
+
+```json
+{"changed": true, "folder": "%USERPROFILE%\\Desktop\\PFA test", "folder_state": "ok", "previous_folder": null,
+ "files": [".mcp.json", ".claude\\settings.json"], "notice": "지금부터 이 폴더의 대화는 PFA 브리핑 도구 8개만 쓰고 … 이 응답을 믿는다. …",
+ "scheduled_task": {"needed": true, "time_kst": "07:15", "time_local": "07:15", "repeat": "매일", "folder": "%USERPROFILE%\\Desktop\\PFA test", "folder_ready": true,
+                    "folder_state": "ok", "folder_how": "", "must_be_local": "…", "instructions": "PFA 의 오늘 브리핑을 …"},
+ "change_id": "c1a2b3", "count": 1}
+```
 
 `<고른 폴더>\.mcp.json` = `--restricted` 서버 하나(`"type": "stdio"` + `server_entry(restricted=True)`).
 
@@ -116,7 +132,7 @@ Claude Desktop 예약 작업에는 작업별 도구 허용 목록이 없다. 사
 
 `get_setup_status` 는 저장소가 없어도, 스키마가 옛 판이어도, 첫 설정 전이어도 오류 없이 답한다. 저장소는 읽기 전용으로만 열고 **데이터 폴더가 없으면 폴더도 호출 기록도 만들지 않는다**(스토어 판 Claude Desktop 이 띄운 프로그램이 AppData 에 새 폴더를 만들면 실제 위치가 아니라 Claude 전용 위치에 생긴다). 키·세션은 읽지 않고 로그인은 저장소에 남은 상태 기록(`tg_login`)과 세션 파일의 '있음'만 본다.
 
-단계 순서: `store`(저장소) → `telegram`(API 키·로그인) → `channels_known`(채널 목록: 앱이 구독 목록을 받아 보여 주고 사용자가 한 번 저장해야 저장소가 안다) → `channels_selected` → `interests` → `first_collect`(첫 수집·검토, 창의 브리핑 화면에서만: `open_settings(screen='briefing')`) → `briefing_settings`(요약 담당을 정해야 끝남) → `ai`(요약 담당이 app 일 때만: 앱이 남긴 연결 시험 결과 `llm_tests.json` 에 성공한 AI 가 있어야 끝남. 서버는 claude·codex 를 부르지 않는다) → `first_briefing` → `collector_task`(요약 담당이 mcp 일 때만) → `task_folder`(mcp 일 때만: 사용자가 PFA 창에서 고른 예약 작업 폴더가 온전해야 끝남. 없어졌거나 연결 파일이 빠졌거나 다른 Claude 설정이 들어 있으면 `how` 가 그 사정을 말한다) → `claude_scheduled_task`(서버가 알 수 없어 항상 `"unknown"` + 간접 신호 `detail`). `who` 는 `user_in_pfa_window`·`claude`·`automatic`. `next` 는 처음 `done` 이 false 인 단계(없으면 `unknown` 인 단계에 `confirm_with_user`). `ready` 는 false 인 단계가 없을 때 true. `first_setup_done` 은 수집기의 `_first_setup_done` 과 같은 조건이다.
+단계 순서: `store`(저장소) → `telegram`(API 키·로그인) → `channels_known`(채널 목록: 앱이 구독 목록을 받아 보여 주고 사용자가 한 번 저장해야 저장소가 안다) → `channels_selected` → `interests` → `first_collect`(첫 수집·검토, 창의 브리핑 화면에서만: `open_settings(screen='briefing')`) → `briefing_settings`(요약 담당을 정해야 끝남) → `ai`(요약 담당이 app 일 때만: 앱이 남긴 연결 시험 결과 `llm_tests.json` 에 성공한 AI 가 있어야 끝남. 서버는 claude·codex 를 부르지 않는다) → `first_briefing` → `collector_task`(요약 담당이 mcp 일 때만) → `task_folder`(mcp 일 때만, `who` 는 `claude`: 지금 대화의 작업 폴더로 `set_task_folder` 를 부른다. 작업 폴더가 없는 대화면 사용자가 PFA 창에서 고른다. 고른 폴더가 온전해야 끝남. 없어졌거나 PFA 설정 파일이 빠졌거나 다른 Claude 설정이 들어 있으면 `how` 가 그 사정을 말한다) → `claude_scheduled_task`(서버가 알 수 없어 항상 `"unknown"` + 간접 신호 `detail`). `who` 는 `user_in_pfa_window`·`claude`·`automatic`. `next` 는 처음 `done` 이 false 인 단계(없으면 `unknown` 인 단계에 `confirm_with_user`). `ready` 는 false 인 단계가 없을 때 true. `first_setup_done` 은 수집기의 `_first_setup_done` 과 같은 조건이다.
 
 `set_summarizer` 는 앱 설정의 '요약 담당'과 같은 저장(`settings.save_summarizer`)과 같은 작업 스케줄러 맞추기(`taskjob.sync_collector_task`)를 한다. 어느 값이든 수집기를 브리핑 시각에 등록한다(`app` 이면 수집기가 이 PC 의 AI 로 요약까지, `mcp` 면 요약 없는 브리핑). 같은 값이어도 작업은 다시 맞춘다. `mcp` 로 바꾸다 작업 등록이 실패하면 값을 되돌리고 오류, `app` 이면 값은 저장하고 `collector_task: failed`. 바뀌었으면 변경 기록(`kind: summarizer`)에 남고 `undo_change` 로 되돌린다(그 뒤 다른 곳에서 바뀌었으면 건드리지 않고 `not_restored`).
 
@@ -161,6 +177,6 @@ Claude Desktop 예약 작업에는 작업별 도구 허용 목록이 없다. 사
 
 ```
 python -m pytest core/tests/test_mcp_tools.py core/tests/test_mcp_stdio.py core/tests/test_mcp_search_eval.py
-python -m pytest core/tests/test_mcp_setup_connect.py                          # 실행 위치·연결 파일·설정 안내·요약 담당·기다림·prompt
+python -m pytest core/tests/test_mcp_setup_connect.py                          # 실행 위치·PFA 설정 파일·설정 안내·예약 작업 폴더 정하기·요약 담당·기다림·prompt
 python core/eval/mcp_search_check.py        # 검색 회귀: search_posts 순위가 core/eval/search_eval.py --sample 과 같은가
 ```

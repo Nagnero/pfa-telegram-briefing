@@ -23,7 +23,7 @@ from pfa.mcpserver import server as srv  # noqa: E402
 READ_TOOLS = {"get_status", "get_briefing", "search_posts", "get_interest_news", "get_posts", "check_answer"}
 OPEN_TOOLS = READ_TOOLS | {"save_summary", "rate_item"}
 CLOSED_TOOLS = {"update_interests", "update_briefing_settings", "set_channels", "unmute", "undo_change", "open_settings",
-                "set_summarizer", "get_setup_status"}      # 일반 모드에만 있는 도구(S1-코어에서 둘을 더함: 16개 = 8 + 8)
+                "set_summarizer", "get_setup_status", "set_task_folder"}      # 일반 모드에만 있는 도구(17개 = 8 + 9)
 READ_ONLY_CLOSED = {"get_setup_status"}
 
 
