@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { TARGETS, openHash } = require('../open-arg');
 
 test('허용한 값은 각각 정해진 화면 주소', () => {
-  assert.deepEqual(Object.keys(TARGETS).sort(), ['ai', 'brief', 'channels', 'interests', 'notify', 'telegram']);
+  assert.deepEqual(Object.keys(TARGETS).sort(), ['ai', 'brief', 'briefing', 'channels', 'interests', 'notify', 'telegram']);
+  assert.equal(openHash(['PFA.exe', '--open=briefing']), '#/briefing');
   assert.equal(openHash(['PFA.exe', '--open=telegram']), '#/settings/telegram');
   assert.equal(openHash(['PFA.exe', '--open=channels']), '#/channels');
   assert.equal(openHash(['PFA.exe', '--open=interests']), '#/settings/interests');

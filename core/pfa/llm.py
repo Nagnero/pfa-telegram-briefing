@@ -1,6 +1,6 @@
 """LLM 호출 묶음: 연결된 AI 를 순서대로 한 번씩, JSON 스키마 출력, 모든 호출을 llm_calls 에.
 
-실제 호출 함수(caller)는 바깥에서 넘겨받는다(server.llm_call: 전용 로그인, stdin 프롬프트, 도구 끔).
+실제 호출 함수(caller)는 바깥에서 넘겨받는다(server.llm_call: 이 PC 의 로그인, 사용자 맞춤 읽지 않음, stdin 프롬프트, 도구 끔).
 caller(pid, model, prompt, timeout, schema) → {ok, seconds, text, error, json?}
 웹 검색을 켠 호출만 caller(..., web=True) 로 부른다(그 호출에서만 CLI 의 웹 검색 도구를 연다). llm_calls.web = 1.
 """

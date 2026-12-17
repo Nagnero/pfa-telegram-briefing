@@ -5,7 +5,7 @@
 - popen_own_job(): AI 로그인 CLI 를 주 작업 밖, 자기만의 작업에 넣어 띄운다. 그 작업은 KILL_ON_JOB_CLOSE(PFA 가 끝나면 CLI 도
   끝남) + SILENT_BREAKAWAY_OK(CLI 가 띄우는 프로그램은 작업에 들지 않음)다. 그래서 CLI 가 연 브라우저는 PFA 를 닫아도 남는다.
   예전에는 CLI 가 주 작업 안에서 브라우저를 열어, 브라우저가 처음 켜지는 경우 PFA 를 닫으면 브라우저 전체가 같이 꺼졌다.
-- popen_detached(): 설치 PowerShell 창처럼 사용자가 보고 끝내는 창은 어느 작업에도 넣지 않는다(PFA 를 닫아도 설치는 끝까지).
+  AI 설치 명령(창 없는 PowerShell)도 같은 방식으로 띄운다: PFA 를 닫으면 보이지 않는 설치 PowerShell 이 남지 않는다.
 
 빠져나가기가 막힌 환경(PFA 를 띄운 프로그램의 작업이 빠져나가기를 허락하지 않음)에서는 예전처럼 주 작업 안에서 띄우고
 기록에 남긴다. Windows 가 아니면 보통의 Popen 이다.
@@ -115,10 +115,3 @@ def popen_own_job(args: list[str], **kw: Any) -> subprocess.Popen:
         if not assign(job, int(proc._handle)):  # type: ignore[attr-defined]
             log.warning("로그인 프로그램을 작업에 넣지 못했습니다(PFA 를 닫아도 남을 수 있음)")
     return proc
-
-
-def popen_detached(args: list[str], **kw: Any) -> subprocess.Popen:
-    """어느 작업에도 넣지 않고 띄운다(설치 창)."""
-    if not IS_WINDOWS:
-        return subprocess.Popen(args, **kw)
-    return _popen_breakaway(args, **kw)[0]

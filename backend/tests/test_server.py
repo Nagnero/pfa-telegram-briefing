@@ -3,6 +3,7 @@
 실행: conda run -n pfa python -m pytest backend/tests -q
 """
 import importlib
+import json
 import os
 import sys
 import uuid
@@ -128,8 +129,58 @@ def test_mask_email(srv):
     assert server.mask_email(None) is None
 
 
+def test_ai_account_is_pc_login_except_in_tests(srv, monkeypatch, tmp_path):
+    """보통은 PC 의 로그인을 그대로 쓴다(전용 폴더 없음). 시험(PFA_TEST_RUN=1)과 PFA_AI_HOME 을 준 경우만 전용 계정 폴더다."""
+    server, c = srv
+    assert server.OWN_LOGIN is True and server.AI_HOME == server.DATA_DIR / "ai"          # 이 시험 자체는 전용 폴더(실제 로그인을 건드리지 않는다)
+    monkeypatch.delenv("PFA_AI_HOME", raising=False)
+    monkeypatch.delenv("PFA_TEST_RUN")
+    assert server._own_ai_home() is None
+    monkeypatch.setenv("PFA_AI_HOME", str(tmp_path / "own"))
+    assert server._own_ai_home() == tmp_path / "own"
+
+
+def test_pc_login_mode_borrows_login_and_never_logs_out(srv, monkeypatch):
+    """PC 로그인 방식: 계정 폴더를 덮어쓰지 않고(사용자가 정해 둔 값 그대로), 전용 폴더를 만들지 않으며, 로그아웃은 거절한다. 키·에이전트 변수는 그대로 뺀다."""
+    server, c = srv
+    for name in ("CLAUDE_HOME", "CODEX_HOME", "AI_HOME"):
+        monkeypatch.setattr(server, name, None)
+    monkeypatch.setattr(server, "OWN_LOGIN", False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("CODEX_HOME", r"D:\my-codex")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("ORCA_USER_DATA_PATH", "x")
+    env = server.cli_env()
+    assert "CLAUDE_CONFIG_DIR" not in env and env["CODEX_HOME"] == r"D:\my-codex"
+    assert "ANTHROPIC_API_KEY" not in env and "ORCA_USER_DATA_PATH" not in env
+    assert server.install_env() == env
+    server.ensure_ai_homes()
+    assert server.LLM_WORKDIR.is_dir() and not (server.DATA_DIR / "ai").exists()
+    # 상태: PC 로그인 표시. 로그아웃은 CLI 를 부르기 전에 거절한다
+    monkeypatch.setattr(server, "find_exe", lambda pid: None)
+    assert server.provider_status("claude")["pc_login"] is True and server.provider_status("ollama")["pc_login"] is False
+    called = []
+    monkeypatch.setattr(server, "run_cli", lambda *a, **k: called.append(a))
+    r = c.post("/api/llm/claude/logout")
+    assert r.status_code == 400 and r.json()["error"] == "PC 로그인은 PFA 에서 풀지 않음" and called == []
+
+
+def test_llm_results_belong_to_one_login(srv, monkeypatch):
+    """연결 시험·호출 결과에는 어느 로그인으로 낸 것인지(login) 붙고, 다른 로그인의 결과(갈래가 없는 12-11 이전 판의 결과 포함)는 읽지 않는다."""
+    server, _ = srv
+    assert server.login_mode() == "own"                                  # 시험은 전용 계정 폴더
+    server.LLM_TESTS_FILE.write_text(json.dumps({"claude": {"ok": True}, "codex": {"ok": True, "login": "pc"},
+                                                 "ollama": {"ok": True, "login": "own"}}), encoding="utf-8")
+    assert list(server.load_llm_tests()) == ["ollama"]
+    monkeypatch.setattr(server, "OWN_LOGIN", False)
+    assert server.login_mode() == "pc" and list(server.load_llm_tests()) == ["codex"]
+    server.note_llm_result("claude", "m", {"ok": True, "seconds": 1.0})
+    saved = json.loads(server.LLM_TESTS_FILE.read_text(encoding="utf-8"))
+    assert saved["claude"]["login"] == "pc" and saved["claude"]["ok"] is True
+
+
 def test_cli_env_uses_pfa_account_dirs(srv, monkeypatch):
-    """claude·codex 는 늘 PFA 전용 계정 폴더로 돈다. 사용자·Orca 가 정한 폴더와 키 변수는 넘기지 않는다."""
+    """전용 계정 폴더를 쓸 때(시험·PFA_AI_HOME): claude·codex 는 그 폴더로 돈다. 사용자·Orca 가 정한 폴더와 키 변수는 넘기지 않는다."""
     server, _ = srv
     monkeypatch.setenv("CLAUDECODE", "1")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "x")
@@ -337,42 +388,99 @@ def test_login_starts_once(fake_login):
 
 INSTALL = r'''
 import sys, time, pathlib
-mode, status = sys.argv[1], pathlib.Path(sys.argv[2])
-if mode == "ok":
-    status.write_text("ok", encoding="utf-8"); sys.exit(0)
+mode, log = sys.argv[1], pathlib.Path(sys.argv[2])
+log.write_bytes("Downloading...\r 50%\r\n\x1b[32m설치 단계 2\x1b[0m\n".encode("utf-8"))
+if mode == "wait":
+    time.sleep(60)
 if mode == "fail":
-    status.write_text("fail", encoding="utf-8"); time.sleep(60)
-if mode == "closed":
-    sys.exit(3221225786)  # 창을 닫았을 때 PowerShell 이 끝나는 코드
+    with log.open("ab") as f:
+        f.write("irm : 원격 서버에 연결할 수 없습니다.\n".encode("utf-8"))
+    sys.exit(1)
 '''
 
 
-@pytest.mark.parametrize("mode,installed,state", [("ok", True, "done"), ("fail", False, "failed"), ("closed", False, "closed")])
-def test_install_window_states(srv, monkeypatch, tmp_path, mode, installed, state):
+def fake_installer(server, monkeypatch, tmp_path, mode, installed):
     import subprocess
-    server, c = srv
     script = tmp_path / "fake_install.py"
     script.write_text(INSTALL, encoding="utf-8")
     exe = {"now": None}
     monkeypatch.setattr(server, "find_exe", lambda pid: exe["now"])
-    scripts = []
 
-    def fake_console(ps):
-        scripts.append(ps)
+    def fake(pid, log_file):
         if installed:
             exe["now"] = r"C:\bin\codex.exe"
-        return subprocess.Popen([sys.executable, str(script), mode, str(server.LLM_WORKDIR / "install-codex.txt")])
+        return subprocess.Popen([sys.executable, str(script), mode, str(log_file)])
 
-    monkeypatch.setattr(server, "open_console", fake_console)
+    monkeypatch.setattr(server, "open_installer", fake)
+
+
+@pytest.mark.parametrize("mode,installed,state", [("ok", True, "done"), ("fail", False, "failed"), ("ok", False, "failed"), ("fail", True, "failed")])
+def test_install_runs_hidden_and_reports(srv, monkeypatch, tmp_path, mode, installed, state):
+    """설치는 창 없이 돌고, 스크립트가 성공으로 끝났고 실행 파일이 보이면 done, 아니면 failed + 출력의 마지막 줄.
+    스크립트가 실패로 끝났으면 실행 파일이 보여도(받다 만 것) failed 다."""
+    server, c = srv
+    fake_installer(server, monkeypatch, tmp_path, mode, installed)
     r = c.post("/api/llm/codex/install").json()
-    assert r["job"]["state"] == "running"
+    assert r["job"]["state"] == "running" and r["job"]["kind"] == "install"
     j = wait_for(lambda: job(c, "codex", "install")["state"] != "running" and job(c, "codex", "install"))
-    assert j["state"] == state, j
-    if state != "done":
-        assert j["error"]
-
-    assert "-EncodedCommand" in scripts[0] and "exit 0" in scripts[0] and "Read-Host" in scripts[0]
+    assert j["state"] == state and j["line"] is None, j
+    if state == "failed":
+        want = "원격 서버에 연결할 수 없습니다" if mode == "fail" else "설치 단계 2"
+        assert j["error"].startswith("설치 실패") and want in j["error"], j
     server.stop_jobs()
+
+
+def test_install_shows_last_line_and_cancels(srv, monkeypatch, tmp_path):
+    """도는 동안 출력의 마지막 줄(제어 문자 없이)을 돌려주고, 취소하면 cancelled 로 끝난다."""
+    server, c = srv
+    fake_installer(server, monkeypatch, tmp_path, "wait", False)
+    c.post("/api/llm/codex/install")
+    j = wait_for(lambda: job(c, "codex", "install")["line"] and job(c, "codex", "install"))
+    assert j["state"] == "running" and j["line"] == "설치 단계 2", j
+    assert c.delete("/api/llm/codex/install").json() == {"ok": True}
+    j = job(c, "codex", "install")
+    assert j["state"] == "cancelled" and j["error"] is None, j
+    assert c.delete("/api/llm/codex/install").json() == {"ok": True}  # 도는 것이 없어도 그대로 성공
+
+
+def test_install_command_is_hidden_noninteractive(srv):
+    """설치 명령: 입력을 기다리지 않는 PowerShell 에 공식 명령 그대로. 창을 붙잡는 Read-Host 가 없다."""
+    import base64
+    server, _ = srv
+    cmd = server.install_command("claude")
+    assert cmd[0] == "powershell.exe" and "-NonInteractive" in cmd and cmd[-2] == "-EncodedCommand"
+    inner = base64.b64decode(cmd[-1]).decode("utf-16-le")
+    assert server.PROVIDER_INFO["claude"]["install"]["command"] in inner and "$ProgressPreference = 'SilentlyContinue'" in inner
+    assert "Read-Host" not in inner and "*>&1" in inner          # 오류·안내 줄도 글자로 합쳐 받는다(XML 덩어리로 나오지 않게)
+    assert "catch { \"$_\"; exit 1 }" in inner and inner.endswith("; exit 0")   # 종료 코드: 멈추는 오류는 1, 끝까지 돌면 0
+
+
+def test_install_env_is_the_users_not_pfa_account(srv, monkeypatch):
+    """설치는 PC 에 까는 일: PFA 전용 계정 폴더를 넘기지 않는다(넘기면 Codex 가 프로그램을 PFA 데이터 폴더 안에 깐다). API 키·에이전트 변수는 그대로 뺀다."""
+    server, _ = srv
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("CODEX_HOME", r"D:\my\codex")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert server.cli_env()["CODEX_HOME"] == str(server.CODEX_HOME) and server.cli_env()["CLAUDE_CONFIG_DIR"] == str(server.CLAUDE_HOME)
+    env = server.install_env()
+    assert "CLAUDE_CONFIG_DIR" not in env and env["CODEX_HOME"] == r"D:\my\codex"
+    assert "ANTHROPIC_API_KEY" not in env and "CLAUDECODE" not in env
+    assert str(server.DATA_DIR) not in " ".join(v for k, v in env.items() if k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"))
+
+
+def test_install_output_decoding_handles_console_code_page(srv, tmp_path):
+    """설치 출력: UTF-8 줄과 Windows 콘솔 코드 페이지(한국어 Windows 는 CP949) 줄이 섞여도 글자가 깨지지 않는다."""
+    server, _ = srv
+    assert server._decode_console("설치 완료".encode("utf-8")) == "설치 완료"
+    log = tmp_path / "i.log"
+    log.write_bytes("첫 줄\r\n".encode("utf-8") + b"plain ascii\n")
+    assert server.install_lines(log) == ["첫 줄", "plain ascii"]
+    try:
+        raw = "원격 서버".encode("oem")
+    except (LookupError, UnicodeEncodeError):
+        return                                                    # 콘솔 코드 페이지가 한글을 못 담는 PC
+    assert server._decode_console(raw) == "원격 서버"
 
 
 def test_install_refuses_when_installed(srv, monkeypatch):

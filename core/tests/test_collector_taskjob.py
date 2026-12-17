@@ -51,9 +51,22 @@ def seed(tmp_path, *, summarizer: str | None = "mcp", skip_closed: bool = False,
     return p
 
 
-def run_collector(p, *, now=None, client=None):
+class FakeAI:
+    """앱 서버가 주는 (AI 호출기, 쓸 AI 목록, 알림 보내기) 대신. 실제 backend/server.py 는 불러오지 않는다."""
+
+    def __init__(self, backends=None):
+        from pfa.llm import Backend
+        self.llm, self.notified, self.loaded = CountingLLM(), [], 0
+        self.backends = [Backend("claude", "sonnet", "Claude")] if backends is None else backends
+
+    def __call__(self, p, st):
+        self.loaded += 1
+        return self.llm, lambda: self.backends, self.notified.append
+
+
+def run_collector(p, *, now=None, client=None, load_ai=None):
     opener = tgclient.Opener(p.session_base, p.session_file, fake=True)
-    return asyncio.run(collector.run(p, now=now, opener=opener, sleep=_nosleep, get_client=client))
+    return asyncio.run(collector.run(p, now=now, opener=opener, sleep=_nosleep, get_client=client, load_ai=load_ai or FakeAI()))
 
 
 def runs(p):
@@ -116,16 +129,110 @@ def test_collector_app_running_backs_off(tmp_path):
 
 
 @pytest.mark.parametrize("value", ["app", None, "엉뚱한 값"])
-def test_collector_summarizer_not_mcp_does_nothing(tmp_path, value):
+def test_collector_app_summarizer_makes_summarized_briefing_and_notifies(tmp_path, value):
+    """요약 담당이 app(기본)이면 앱이 꺼져 있어도 수집기가 앱의 AI 로 요약한 브리핑을 만들고 알림을 보낸다."""
     p = seed(tmp_path, summarizer=value)
-    called = []
+    ai = FakeAI()
+    res = run_collector(p, load_ai=ai)
+    assert res.code == collector.EXIT_MADE and res.detail == "ready" and not res.yielded
+    new = runs(p)[-1]
+    assert new["status"] == "ready" and new["error"] is None and new["trigger"] in ("schedule", "catchup")
+    assert "awaiting_summary" not in json.loads(new["stats"])
+    assert ai.loaded == 1 and ai.llm.n > 0 and ai.notified == [new["id"]]      # 알림은 만든 브리핑 번호로 한 번
+    st = Store(p.db)
+    assert st.one("SELECT COUNT(*) FROM llm_calls WHERE ok = 1")[0] > 0
+    assert st.one("SELECT COUNT(*) FROM briefing_items WHERE run_id = ? AND kind = 'llm'", (new["id"],))[0] >= 1
+    st.close()
+    assert kv(p, "collector_last") == {**kv(p, "collector_last"), "result": "made", "run_id": new["id"]}
+    assert run_collector(p, load_ai=ai).code == collector.EXIT_NOTHING and ai.loaded == 1   # 같은 시각 칸: AI 준비도 하지 않는다
+
+
+def test_collector_mcp_summarizer_never_loads_app_ai(tmp_path):
+    p = seed(tmp_path)
+    ai = FakeAI()
+    assert run_collector(p, load_ai=ai).code == collector.EXIT_MADE
+    assert ai.loaded == 0 and ai.llm.n == 0 and ai.notified == []
+
+
+def test_collector_app_ai_unavailable_still_saves_briefing_without_summary(tmp_path):
+    """AI 를 준비하지 못하거나(불러오기 실패) 쓸 AI 가 없으면(로그인 안 됨) 요약 없는 브리핑을 저장한다: 앱에서 '다시 요약'."""
+    def boom(p, st):
+        raise RuntimeError("backend 없음")
+    p = seed(tmp_path, summarizer="app")
+    res = run_collector(p, load_ai=boom)
+    assert res.code == collector.EXIT_MADE and res.detail == "ready_degraded"
+    new = runs(p)[-1]
+    assert new["status"] == "ready_degraded" and new["error"] and new["error"] != schedule.AWAITING_SUMMARY
+    assert "awaiting_summary" not in json.loads(new["stats"])
+
+    p2 = seed(tmp_path / "둘", summarizer="app")
+    ai = FakeAI(backends=[])
+    res2 = run_collector(p2, load_ai=ai)
+    assert res2.code == collector.EXIT_MADE and res2.detail == "ready_degraded" and ai.llm.n == 0
+    assert ai.notified == [runs(p2)[-1]["id"]]                                  # 요약 없이 만든 것도 앱처럼 알린다
+
+
+@pytest.mark.parametrize("who", ["app", "mcp"])
+def test_collector_yields_when_the_app_starts_while_reading(tmp_path, monkeypatch, who):
+    """수집기가 도는 중에 앱이 켜지면(앱이 collector.stop 을 만든다) 하던 일을 멈추고 잠금을 푼다. 그 시각 칸은 앱이 다시 만든다."""
+    monkeypatch.setattr(collector, "WATCH_SECONDS", 0.02)
+    p = seed(tmp_path, summarizer=who)
+    running, stop = lock.running_file(p.lock), lock.stop_file(p.lock)
+    lock.mark(stop)                                                             # 지난번에 남은 요청: 시작할 때 지운다
+    seen = {}
 
     async def client():
-        called.append(1)
-        return testing.corpus_telegram()
-    res = run_collector(p, client=client)
-    assert res.code == collector.EXIT_NOTHING == 2
-    assert not called and len(runs(p)) == 1
+        seen["stale_stop_cleared"] = not stop.exists()
+        seen["running_marked"] = running.read_text(encoding="ascii") == str(os.getpid())
+        lock.mark(stop)                                                         # 앱이 켜져 비켜 달라고 한다
+        await asyncio.sleep(30)
+        raise AssertionError("멈추지 않았다")
+    ai = FakeAI()
+    t0 = time.time()
+    res = run_collector(p, client=client, load_ai=ai)
+    assert time.time() - t0 < 10
+    assert seen == {"stale_stop_cleared": True, "running_marked": True}
+    assert res.code == collector.EXIT_APP_RUNNING and res.yielded and res.detail == collector.YIELDED
+    new = runs(p)[-1]
+    assert new["id"] == res.run_id and new["status"] == "failed" and new["error"] == "중단되었습니다."
+    assert ai.llm.n == 0 and ai.notified == []
+    assert kv(p, "collector_last")["result"] == "app_running"
+    assert not running.exists() and stop.exists()                               # 요청 파일은 만든 쪽(앱)이 지운다
+    assert lock.CoreLock.acquire(p.lock)                                        # 잠금은 풀려 있다: 앱이 잡는다
+    lock.CoreLock.release()
+    lock.unmark(stop)
+    assert run_collector(p, load_ai=ai).code == collector.EXIT_MADE             # 중단된 칸은 다음에(또는 앱이) 다시 만든다
+
+
+def test_collector_yields_while_preparing_ai_and_while_summarizing(tmp_path, monkeypatch):
+    monkeypatch.setattr(collector, "WATCH_SECONDS", 0.02)
+    p = seed(tmp_path, summarizer="app")
+    stop = lock.stop_file(p.lock)
+
+    def slow_load(p_, st):
+        lock.mark(stop)
+        time.sleep(0.3)
+        return FakeAI()(p_, st)
+    res = run_collector(p, load_ai=slow_load)
+    assert res.code == collector.EXIT_APP_RUNNING and res.yielded and res.run_id is None and len(runs(p)) == 1   # 시작도 하지 않았다
+    lock.unmark(stop)
+
+    class SlowLLM:
+        n = 0
+
+        def __call__(self, *a, **k):
+            SlowLLM.n += 1
+            lock.mark(stop)                                                     # 요약하는 중에 앱이 켜진다
+            time.sleep(0.5)
+            return {"ok": False, "error": "AI 오류", "text": ""}
+    ai = FakeAI()
+    ai.llm = SlowLLM()
+    exits = []
+    opener = tgclient.Opener(p.session_base, p.session_file, fake=True)
+    res = asyncio.run(collector.run(p, opener=opener, sleep=_nosleep, load_ai=ai, hard_exit=exits.append))
+    assert res.yielded and exits == [collector.EXIT_APP_RUNNING] and SlowLLM.n >= 1   # main 은 여기서 프로세스를 끝낸다(_die)
+    assert ai.notified == []
+    lock.unmark(stop)
 
 
 def test_collector_slot_already_made(tmp_path):
@@ -368,9 +475,21 @@ def test_tgclient_opener_real_path_needs_keys_and_session(tmp_path, monkeypatch)
 
 
 # ───────────────────────── 작업 스케줄러 ─────────────────────────
+def test_main_hard_exit_only_when_run_as_program(tmp_path, monkeypatch):
+    """`python -m pfa.collector` 로 돌 때만 비켜 주며 프로세스를 끝낸다(_die). 함수로 부르면 끝내지 않는다."""
+    src = Path(collector.__file__).read_text(encoding="utf-8")
+    assert "sys.exit(main(hard_exit=_die))" in src
+    died = []
+    monkeypatch.setattr(collector.os, "_exit", died.append)
+    monkeypatch.setattr(collector.logging, "shutdown", lambda: None)
+    collector._die(collector.EXIT_APP_RUNNING)
+    assert died == [3]
+
+
 def test_taskjob_xml_and_command(tmp_path):
     xml = taskjob.build_xml("07:00", tmp_path / "데이터", fake_tg=True, today=datetime(2026, 12, 9, 12, 0, tzinfo=schedule.KST))
     assert "<ScheduleByDay>" in xml and "<StartWhenAvailable>true" in xml and "<Hidden>true" in xml
+    assert "<ExecutionTimeLimit>PT1H</ExecutionTimeLimit>" in xml               # 글 읽기 + AI 요약까지 할 시간
     assert "pythonw.exe" in xml.lower() or "python.exe" in xml.lower()
     assert "-m pfa.collector" in xml and "--fake-tg" in xml and "--data-dir" in xml
     start = taskjob.local_start("07:00", datetime(2026, 12, 9, 12, 0, tzinfo=schedule.KST))

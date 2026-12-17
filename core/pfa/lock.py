@@ -46,3 +46,30 @@ class CoreLock:
                 pass
             cls.fh.close()
         cls.fh, cls.held = None, False
+
+
+# ── 수집기와 앱 사이의 비켜 주기 ──
+# 창 없는 수집기(collector.py)는 잠금을 쥔 동안 running_file 을 둔다. 그때 켜진 앱은 stop_file 을 만들어 비켜 달라고 하고 잠깐 기다린다.
+# 수집기는 하던 일을 멈추고 잠금을 푼다(그 시각 칸의 브리핑은 앱이 만든다). 두 파일은 잠금 파일 옆에 둔다.
+def running_file(lock_file: Path | str) -> Path:
+    return Path(lock_file).with_name("collector.running")
+
+
+def stop_file(lock_file: Path | str) -> Path:
+    return Path(lock_file).with_name("collector.stop")
+
+
+def mark(path: Path) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(os.getpid()), encoding="ascii")
+        return True
+    except OSError:
+        return False
+
+
+def unmark(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass

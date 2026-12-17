@@ -15,7 +15,7 @@ from .. import runtime
 from .logs import CallLog, ChangeLog
 from .scrub import Scrubber
 
-OPEN_TARGETS = ("telegram", "channels", "interests", "brief", "notify", "ai")   # desktop/open-arg.js 의 허용 목록과 같다
+OPEN_TARGETS = ("telegram", "channels", "briefing", "interests", "brief", "notify", "ai")   # desktop/open-arg.js 의 허용 목록과 같다
 STALE_AFTER_HOURS = 26     # 마지막 수집이 이보다 오래됐으면 stale. 하루 한 번 수집이어도 정상 범위 안이다(수집 10분 전 + 하루 + 여유)
 
 

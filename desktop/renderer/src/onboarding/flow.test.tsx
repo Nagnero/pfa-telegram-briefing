@@ -204,16 +204,43 @@ describe('AI 연결', () => {
     expect(screen.getByRole('button', { name: '로그인' })).toBeTruthy();
   });
 
-  it('설치 창을 닫으면 설치 안 됨으로 돌아오고 사유를 남긴다', async () => {
+  it('설치는 앱 안에서 돈다: 누르면 진행 막대·설치 출력의 마지막 줄·걸린 시간, 취소 단추', async () => {
+    let jobs: LlmJobs = { codex: { login: null, install: null } };
+    const running = job({ kind: 'install', url: null, code_input: false, seconds: 42, line: 'Downloading codex 0.144.3' });
+    const api = mockBridge({
+      'GET /api/llm/providers': [prov('codex', 'ChatGPT (Codex)', { installed: false, logged_in: false })],
+      'GET /api/llm/settings': settings,
+      'GET /api/llm/jobs': () => jobs,
+      'POST /api/llm/codex/install': () => { jobs = { codex: { login: null, install: running } }; return { ok: true, job: running }; },
+      'DELETE /api/llm/codex/install': () => { jobs = { codex: { login: null, install: { ...running, state: 'cancelled', line: null } } }; return { ok: true }; },
+    });
+    renderWithQuery(<AiStep onDone={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: '설치' }));
+    expect(await screen.findByText('설치 중')).toBeTruthy();
+    const box = document.querySelector('[data-install="running"]') as HTMLElement;
+    expect(box.querySelector('[role="progressbar"]')?.getAttribute('aria-label')).toBe('ChatGPT (Codex) 설치');
+    expect(box.querySelector('[data-install-line]')?.textContent).toBe('Downloading codex 0.144.3');
+    expect(box.textContent).toContain('0:42');
+    expect(screen.queryByRole('button', { name: '설치' })).toBeNull();       // 도는 동안에는 설치 단추·설치 명령을 접는다
+    expect(screen.queryByText('irm https://example.com/install.ps1 | iex')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith('DELETE', '/api/llm/codex/install', null));
+    expect(await screen.findByRole('button', { name: '설치' })).toBeTruthy();
+    expect(screen.getByText('설치 안 됨')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();                          // 취소는 오류로 남기지 않는다
+  });
+
+  it('설치가 실패하면 설치 안 됨으로 돌아오고 사유(출력의 마지막 줄)와 직접 설치 명령을 남긴다', async () => {
     mockBridge({
       'GET /api/llm/providers': [prov('codex', 'ChatGPT (Codex)', { installed: false, logged_in: false })],
       'GET /api/llm/settings': settings,
-      'GET /api/llm/jobs': { codex: { login: null, install: job({ kind: 'install', state: 'closed', error: '설치 창이 닫혔습니다.', url: null, code_input: false }) } },
+      'GET /api/llm/jobs': { codex: { login: null, install: job({ kind: 'install', state: 'failed', error: '설치 실패 (원격 서버에 연결할 수 없습니다.)', url: null, code_input: false }) } },
     });
     renderWithQuery(<AiStep onDone={() => {}} />);
-    expect((await screen.findByRole('alert')).textContent).toContain('설치 창이 닫혔습니다');
+    expect((await screen.findByRole('alert')).textContent).toContain('설치 실패 (원격 서버에 연결할 수 없습니다.)');
     expect(screen.getByText('설치 안 됨')).toBeTruthy();
     expect(screen.getByRole('button', { name: '설치' })).toBeTruthy();
+    expect(screen.getByText('irm https://example.com/install.ps1 | iex')).toBeTruthy();
   });
 
   it('설치가 안 돼 있으면 설치 버튼과 직접 설치 명령, 공식 안내 링크', async () => {

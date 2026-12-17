@@ -68,7 +68,7 @@ describe('설정', () => {
       'POST /api/interests': (b: unknown) => { sent.push(b); return { ok: true, interests: b }; } });
     renderWithQuery(<Shell state={READY} />);
     const sec = (await screen.findByRole('heading', { level: 2, name: '브리핑' })).closest('section') as HTMLElement;
-    await waitFor(() => expect(Array.from(sec.querySelectorAll('.l b')).map((b) => b.textContent)).toEqual(['시각', '항목 수', '휴장일 건너뛰기', '요약 담당']));
+    await waitFor(() => expect(Array.from(sec.querySelectorAll('.l b')).map((b) => b.textContent)).toEqual(['시각', '항목 수', '휴장일 건너뛰기', '요약 담당', '수집기']));
     expect(document.querySelector('#set-interests')?.textContent).not.toContain('항목 수');
     const n = within(sec).getByLabelText('항목 수') as HTMLInputElement;
     await waitFor(() => expect(n.value).toBe('10'));
@@ -130,6 +130,30 @@ describe('설정', () => {
     expect(within(g).getByRole('radio', { name: '어둡게' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(g).getByRole('radio', { name: '시스템' }));
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
+  });
+
+  it('AI 연결: 이 PC 의 로그인을 쓰는 중이면 로그아웃 단추가 없다(PC 의 로그인을 풀지 않는다). 전용 계정 폴더면 있다', async () => {
+    window.location.hash = '#/settings/ai';
+    const prov = (pc: boolean) => [{
+      id: 'claude', name: 'Claude', installed: true, version: '2.1.0', logged_in: true, account: { email: 'h***@example.com', method: 'claude.ai 구독' },
+      login_expires_at: null, models: [{ id: 'sonnet', label: 'Sonnet' }], test: { ok: true, seconds: 1, error: null }, pc_login: pc,
+    }];
+    const routes = (pc: boolean) => ({
+      ...COMMON, ...SETTINGS, 'GET /api/briefings': briefings(), 'GET /api/llm/providers': prov(pc),
+      'GET /api/llm/settings': { order: ['claude'], models: {}, enabled: { claude: true } }, 'GET /api/llm/jobs': {},
+    });
+    mockBridge(routes(true));
+    renderWithQuery(<Shell state={READY} />);
+    let sec = (await screen.findByRole('heading', { level: 2, name: 'AI 연결' })).closest('section') as HTMLElement;
+    await within(sec).findByText('연결됨');
+    expect(within(sec).queryByRole('button', { name: '로그아웃' })).toBeNull();
+    expect(within(sec).getByRole('switch', { name: 'Claude 브리핑에 사용' })).toBeTruthy(); // 쓰지 않으려면 이 스위치
+    expect(within(sec).getByText(/h\*\*\*@example\.com/)).toBeTruthy();
+    cleanup();
+    mockBridge(routes(false));
+    renderWithQuery(<Shell state={READY} />);
+    sec = (await screen.findByRole('heading', { level: 2, name: 'AI 연결' })).closest('section') as HTMLElement;
+    expect(await within(sec).findByRole('button', { name: '로그아웃' })).toBeTruthy();
   });
 
   it('텔레그램 로그인이 풀렸으면 계정 줄의 단추는 로그인(창 안 QR)', async () => {

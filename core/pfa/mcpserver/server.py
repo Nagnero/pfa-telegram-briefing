@@ -172,8 +172,8 @@ def build_server(cfg: Config) -> MCPServer:
             return run_tool(cfg, "update_briefing_settings", lambda st: writes.update_briefing_settings(cfg, st, time, items, skip_closed), write=True)
 
         @mcp.tool(title="요약 담당 바꾸기", annotations=_write(False, True))
-        def set_summarizer(value: Annotated[Literal["app", "mcp"], Field(description="app: PFA 앱의 AI 가 요약 / mcp: Claude 예약 작업이 요약(수집기를 작업 스케줄러에 등록)")]) -> CallToolResult:
-            """요약 담당을 바꾼다(앱 설정 화면의 '요약 담당'과 같은 저장). mcp 면 수집기를 브리핑 시각에 Windows 작업 스케줄러에 등록하고 app 이면 지운다. 응답에 수집기 예약 상태. 변경 기록에 남고 undo_change 로 되돌린다."""
+        def set_summarizer(value: Annotated[Literal["app", "mcp"], Field(description="app: 이 PC 의 AI(Claude Code·Codex)로 PFA 가 요약 / mcp: Claude 예약 작업이 요약")]) -> CallToolResult:
+            """요약 담당을 바꾼다(앱 설정 화면의 '요약 담당'과 같은 저장). 어느 값이든 수집기를 브리핑 시각에 Windows 작업 스케줄러에 등록한다(PFA 가 꺼져 있어도 그 시각에 돈다: app 이면 요약까지, mcp 면 요약 없는 브리핑). 응답에 수집기 예약 상태. 변경 기록에 남고 undo_change 로 되돌린다."""
             return run_tool(cfg, "set_summarizer", lambda st: writes.set_summarizer(cfg, st, value), write=True)
 
         @mcp.tool(title="채널 켜고 끄기", annotations=_write(False, True))
@@ -195,9 +195,10 @@ def build_server(cfg: Config) -> MCPServer:
             return run_tool(cfg, "undo_change", lambda st: writes.undo_change(cfg, st, change_id), write=True)
 
         @mcp.tool(title="PFA 설정 창 열기", annotations=_write(False, True))
-        def open_settings(screen: Annotated[Literal["telegram", "channels", "interests", "brief", "notify", "ai"],
-                                            Field(description="telegram 로그인·API 키 / channels 채널 / interests 관심 / brief 브리핑 / notify 알림 웹훅 / ai AI 계정")]) -> CallToolResult:
-            """PFA 창을 그 설정 화면으로 띄운다. 텔레그램 로그인·API 키, AI 계정, 알림 웹훅 주소는 값을 받는 도구가 없으므로 사용자가 이 창에서 직접 바꾼다."""
+        def open_settings(screen: Annotated[Literal["telegram", "channels", "briefing", "interests", "brief", "notify", "ai"],
+                                            Field(description="telegram 로그인·API 키 / channels 채널 / briefing 브리핑 화면(첫 수집·채널 확인) / interests 관심 / "
+                                                              "brief 브리핑 설정(시각·요약 담당·예약 작업 폴더) / notify 알림 웹훅 / ai AI 연결")]) -> CallToolResult:
+            """PFA 창을 그 화면으로 띄운다. 텔레그램 로그인·API 키, AI 계정, 알림 웹훅 주소는 값을 받는 도구가 없으므로 사용자가 이 창에서 직접 바꾼다."""
             return run_tool(cfg, "open_settings", lambda _st: writes.open_settings(cfg, screen), store=False)
 
     # ── 미리 쓴 지시문(MCP prompt) ──

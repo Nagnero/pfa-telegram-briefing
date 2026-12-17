@@ -164,6 +164,15 @@ ipcMain.handle('pfa:api', async (_e, req) => {
   return bridge.request(String(method || 'GET'), p, body);
 });
 
+// 폴더 고르기 창(예약 작업 폴더). 화면에는 고른 경로 한 줄만 돌려준다(취소면 null). 파일 시스템 접근은 여전히 화면에 열지 않는다.
+// 시험(PFA_TEST_RUN=1)에서는 창을 띄우지 않고 PFA_E2E_PICK_FOLDER 의 경로를 고른 것으로 한다(없으면 취소).
+ipcMain.handle('pfa:pick-folder', async () => {
+  if (process.env.PFA_TEST_RUN === '1') return process.env.PFA_E2E_PICK_FOLDER || null;
+  const opts = { title: '예약 작업 폴더', buttonLabel: '선택', properties: ['openDirectory', 'createDirectory'] };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+});
+
 function start() {
   // Electron 기본 메뉴를 없앤다: Ctrl+W(확인 없이 종료)·Ctrl+R(쓰던 질문 지움)·Alt(영어 개발자 메뉴)가 사라진다.
   Menu.setApplicationMenu(null);

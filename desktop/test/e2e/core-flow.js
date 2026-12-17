@@ -473,7 +473,12 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
         sameShape: r.className === document.querySelector('#set-brief .srow').className };
     });
     check('core.summarizer.row-two-values-default-app', row.label === '요약 담당' && row.radios.join('|') === '앱:true|Claude 예약 작업:false' && row.sameShape, row);
-    check('core.summarizer.default-no-task', !fs.existsSync(TASKS) || !('PFA-collector' in tasks()), tasks());
+    // 요약 담당이 앱(기본)이어도 앱 틀이 열릴 때 수집기 작업을 등록한다(앱이 꺼져 있을 때 수집기가 요약까지 한다). 가짜 등록기에만
+    for (let i = 0; i < 100 && !('PFA-collector' in tasks()); i++) await sleep(100);
+    check('core.summarizer.default-app-registers-task-on-open', tasks()['PFA-collector']?.data_dir === DATA
+      && tasks()['PFA-collector']?.time === (await api(w3, 'GET', '/api/settings/briefing')).data.time, tasks());
+    await w3.waitForFunction(() => /^등록됨/.test(document.querySelector('#collector-state')?.innerText ?? ''), null, { timeout: 15_000 }).catch(() => {});
+    check('core.summarizer.collector-row-shown-for-app', /^등록됨/.test(await w3.innerText('#collector-state').catch(() => '')), await w3.innerText('#collector-state').catch(() => '(없음)'));
     await snap(w3, 'core-summarizer-1280-light');
     await w3.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     await snap(w3, 'core-summarizer-1280-dark');
@@ -491,7 +496,7 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
     check('core.summarizer.no-explanation-text', !/예약 작업이 .*요약|MCP|설명/.test(await w3.innerText('#set-brief')), (await w3.innerText('#set-brief')).replace(/\n/g, ' / ').slice(0, 120));
     await w3.waitForFunction(() => (document.querySelector('#collector-state')?.innerText ?? '').length > 0, null, { timeout: 15_000 });
     check('core.summarizer.collector-row-registered', (await w3.innerText('#collector-state')) === '등록됨 · 아직 안 돎', await w3.innerText('#collector-state'));
-    // 브리핑 시각을 바꾸면(요약 담당 mcp) 작업을 새 시각으로 다시 등록한다
+    // 브리핑 시각을 바꾸면 작업을 새 시각으로 다시 등록한다
     await api(w3, 'POST', '/api/settings/briefing', { time: '06:15', skip_closed: false });
     check('core.summarizer.time-change-reregisters', tasks()['PFA-collector']?.time === '06:15', tasks());
     // 정한 시각이 지난 것으로 만들면 앱의 일정이 요약 없는 브리핑을 저장한다(요약 담당 mcp: AI 를 부르지 않는다)
@@ -538,12 +543,13 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
       check('core.summarizer.claude-mcp-summary-view', /요약 Claude\(MCP\)/.test(mc.meta) && !mc.err && !mc.btn && mc.titles.includes('예약 요약 시험 항목'), mc);
       await snap(w3, 'core-claude-mcp-1280-light');
     }
-    // 되돌리기: 요약 담당을 앱으로 하면 작업을 지운다
+    // 되돌리기: 요약 담당을 앱으로 해도 작업은 남는다(앱이 꺼져 있을 때 수집기가 요약까지 한다)
     await w3.evaluate(() => { window.location.hash = '#/settings/brief'; });
     await w3.locator('#summarizer button[data-v="app"]').click();
     await w3.waitForFunction(() => document.querySelector('#summarizer button[data-v="app"]').getAttribute('aria-checked') === 'true');
     await sleep(800);
-    check('core.summarizer.app-removes-task', (await api(w3, 'GET', '/api/settings/summarizer')).data.value === 'app' && !('PFA-collector' in tasks()), tasks());
+    check('core.summarizer.app-keeps-task', (await api(w3, 'GET', '/api/settings/summarizer')).data.value === 'app' && tasks()['PFA-collector']?.data_dir === DATA
+      && /^등록됨/.test(await w3.innerText('#collector-state').catch(() => '')), tasks());
     check('core.summarizer.console-errors-zero', a.errors.length === 0, a.errors);
     const left3 = await close(a.app, a.pid, sleep);
     a = null;

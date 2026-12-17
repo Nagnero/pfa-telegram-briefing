@@ -158,9 +158,11 @@ async function main() {
       'GET /api/settings/summarizer': { value: 'app', options: ['app', 'mcp'] },
       'POST /api/settings/summarizer': { ok: true },
       'GET /api/settings/collector': { registered: false, last: null },
-      'GET /api/connect': { mcpb: { made_at: null, opened: null }, folder: { path: null, made_at: null } },
-      'POST /api/connect': { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: true }, folder: { path: 'C:\Users\예시\AppData\Local\PFA-claude', made_at: '2026-12-10T00:30:00+00:00' } },
+      'GET /api/connect': { mcpb: { made_at: null, opened: null }, folder: { path: null, made_at: null, state: null } },
+      'POST /api/connect': { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: true }, folder: { path: null, made_at: null, state: null } },
+      'POST /api/connect/folder': { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: true }, folder: { path: 'D:/claude-tasks/pfa', made_at: '2026-12-10T00:30:00+00:00', state: 'ok' } },
       'POST /api/connect/folder/open': { ok: true },
+      'DELETE /api/llm/codex/install': { ok: true },
       'GET /api/diagnostics': { messages: 2140, clusters: 980, db_bytes: 4_300_000, llm_24h: { calls: 1, failed: 0 },
         runs: [{ id: 7, trigger: 'first', status: 'ready', started_at: '2026-12-02T22:00:00+00:00', finished_at: '2026-12-02T22:01:10+00:00', error: null }] },
     };
@@ -309,6 +311,8 @@ async function main() {
     const side = (await win.innerText('#collect-status')).replace(/\n/g, ' / ');
     check('shell.status-reading', /채널 글 읽는 중/.test(side) && side.includes(`3 / ${picked}곳`), side);
     check('shell.briefing-progress', /3 \/ \d+곳/.test(await win.innerText('#brief-progress')) && /매크로 한입/.test(await win.innerText('#briefing-empty')), (await win.innerText('#briefing-empty')).replace(/\n/g, ' / '));
+    const bar = await win.evaluate(() => { const b = document.querySelector('#brief-bar'); return b && { now: b.getAttribute('aria-valuenow'), max: b.getAttribute('aria-valuemax'), w: b.firstElementChild.style.width, h: b.getBoundingClientRect().height }; });
+    check('shell.briefing-progress-bar', !!bar && bar.now === '3' && Number(bar.max) === picked && /%$/.test(bar.w) && bar.h >= 3, bar);
     // 첫 수집 중(아직 브리핑 없음)에는 잠긴 '새 글 읽고 만들기'를 보이지 않는다
     check('shell.brief-now-hidden-during-first-collect', (await win.locator('#brief-now').count()) === 0);
     await shot(win, 'app-briefing-reading-1280-light');
@@ -503,6 +507,8 @@ async function main() {
     const RUNS8 = { ...RUNS, runs: [...RUNS.runs, { id: 8, status: 'ready', trigger: 'manual', created_at: BRIEF8.created_at, items: 1, names: ['가상전자'] }] };
     await patch({ 'GET /api/briefings': { ...RUNS, job: { kind: 'brief', trigger: 'manual', phase: 'summarize', done: 0, total: 0, current: null, run_id: 8, started_at: '' } } });
     await win.locator('#brief-running[data-state="running"]').waitFor({ timeout: 35_000 });
+    // 위 막대의 진행 표시: 전체 수를 모르는 요약은 움직이기만 하는 막대
+    check('shell.running-status-has-bar', (await win.locator('#brief-running .pbar.ind[role="progressbar"]').count()) === 1);
     await patch({ 'GET /api/briefings': RUNS8 });
     await win.locator('#briefing-doc[data-run="8"]').waitFor({ timeout: 10_000 });
     await sleep(300);
@@ -616,14 +622,14 @@ async function main() {
     check('settings.brief-time-picked', (await win.innerText('#brief-time')) === '06:30' && (await win.locator('.tp-pop').count()) === 0);
     const bt = (await calls()).filter((c) => c.key === 'POST /api/settings/briefing').pop();
     check('settings.brief-time-saved', bt && bt.body.time === '06:30', bt && bt.body);
-    check('settings.brief-rows', (await win.locator('#set-brief .l b').allInnerTexts()).join() === '시각,항목 수,휴장일 건너뛰기,요약 담당', await win.locator('#set-brief .l b').allInnerTexts());
+    check('settings.brief-rows', (await win.locator('#set-brief .l b').allInnerTexts()).join() === '시각,항목 수,휴장일 건너뛰기,요약 담당,수집기', await win.locator('#set-brief .l b').allInnerTexts());
     await win.locator('#summarizer button[data-v="mcp"]:not([disabled])').click();
     await sleep(400);
     const sm = (await calls()).filter((c) => c.key === 'POST /api/settings/summarizer').pop();
     check('settings.summarizer-saved-quiet', sm && sm.body.value === 'mcp' && (await win.locator('#summarizer button[data-v="mcp"]').getAttribute('aria-checked')) === 'true'
       && !/저장 중|저장됨/.test(await win.innerText('#set-brief')), sm && sm.body);
     await patch({ 'GET /api/settings/summarizer': { value: 'mcp', options: ['app', 'mcp'] } }); // 가짜 코어도 저장된 값을 돌려준다(창이 앞에 올 때 다시 읽으므로)
-    // 수집기 줄(요약 담당이 Claude 예약 작업일 때만): 등록 안 됨 → 등록됨 · 마지막 만듦 → 실패. 창이 앞에 올 때 다시 읽는다
+    // 수집기 줄(요약 담당과 관계없이 있다): 등록 안 됨 → 등록됨 · 마지막 만듦 → 실패. 창이 앞에 올 때 다시 읽는다
     const collectorLine = () => win.locator('#collector-state').innerText();
     await win.waitForFunction(() => (document.querySelector('#collector-state')?.innerText ?? '').length > 0, null, { timeout: 10_000 });
     const crow = await win.evaluate(() => { const r = document.querySelector('#collector-state').closest('.srow'); return { label: r.querySelector('.l').innerText.trim(), cls: r.className, sib: r.previousElementSibling.querySelector('.seg') !== null }; });
@@ -644,7 +650,7 @@ async function main() {
     await win.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     await shot(win, 'app-settings-collector-failed-1280-dark');
     await win.evaluate(() => { delete document.documentElement.dataset.theme; });
-    // Claude 연결 두 줄: 안 함 · 폴더 없음(단추 꺼짐) → 연결(가짜 응답) → 만든 시각 · 경로 → 열기 → 열지 못함 상태
+    // Claude 연결 두 줄: 안 함 · 폴더 없음(단추 꺼짐) → 연결(가짜 응답) → 만든 시각(폴더는 그대로 없음) → 폴더 선택 → 경로 → 열기 → 열지 못함 상태
     await win.waitForFunction(() => (document.querySelector('#connect-state')?.innerText ?? '').length > 0, null, { timeout: 10_000 });
     const lbl = await win.locator('#set-brief .srow .l b').allInnerTexts();
     check('settings.connect-rows-under-collector', lbl.slice(-3).join() === '수집기,Claude 연결,예약 작업 폴더', lbl);
@@ -653,8 +659,16 @@ async function main() {
     await win.click('#connect-make');
     const hmC = new Date('2026-12-10T00:30:00+00:00').toLocaleString('sv', { timeZone: 'Asia/Seoul' }).slice(5, 16).replace('-', '/');
     await win.waitForFunction((t) => document.querySelector('#connect-state').innerText === t, `${hmC} 만듦`, { timeout: 10_000 });
-    check('settings.connect-made-shows-time-and-folder', (await win.innerText('#connect-state')) === `${hmC} 만듦` && /PFA-claude$/.test(await win.innerText('#connect-folder'))
-      && !(await win.isDisabled('#connect-copy')) && !(await win.isDisabled('#connect-open')), await win.innerText('#connect-state'));
+    check('settings.connect-made-shows-time-folder-still-none', (await win.innerText('#connect-state')) === `${hmC} 만듦` && (await win.innerText('#connect-folder')) === '없음'
+      && (await win.innerText('#connect-pick')) === '선택' && (await win.isDisabled('#connect-open')), await win.innerText('#connect-folder'));
+    // 예약 작업 폴더는 사용자가 고른다: 선택 → (시험에서는 폴더 고르기 창 대신 정해 둔 경로) → 그 경로 · 변경
+    await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('pfa:pick-folder'); ipcMain.handle('pfa:pick-folder', async () => 'D:/claude-tasks/pfa'); });
+    await patch({ 'GET /api/connect': { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: true }, folder: { path: 'D:/claude-tasks/pfa', made_at: '2026-12-10T00:30:00+00:00', state: 'ok' } } });
+    await win.click('#connect-pick');
+    await win.waitForFunction(() => document.querySelector('#connect-folder').innerText === 'D:/claude-tasks/pfa', null, { timeout: 10_000 });
+    const pickCall = (await calls()).find((c) => c.key === 'POST /api/connect/folder');
+    check('settings.connect-pick-sends-picked-path', !!pickCall && JSON.stringify(pickCall.body) === JSON.stringify({ path: 'D:/claude-tasks/pfa' })
+      && (await win.innerText('#connect-pick')) === '변경' && !(await win.isDisabled('#connect-copy')) && !(await win.isDisabled('#connect-open')), pickCall);
     await shot(win, 'app-settings-connect-1280-light');
     await win.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     await shot(win, 'app-settings-connect-1280-dark');
@@ -666,15 +680,24 @@ async function main() {
     await win.click('#connect-open'); // 가짜 코어: 탐색기를 열지 않는다
     await sleep(300);
     check('settings.connect-open-calls-api', (await calls()).some((c) => c.key === 'POST /api/connect/folder/open'));
-    await patch({ 'GET /api/connect': { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: false }, folder: { path: 'C:\Users\예시\AppData\Local\PFA-claude', made_at: '2026-12-10T00:30:00+00:00' } } });
+    await patch({ 'GET /api/connect': { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: false }, folder: { path: 'D:/claude-tasks/pfa', made_at: '2026-12-10T00:30:00+00:00', state: 'ok' } } });
     await sleep(3200);
     await win.evaluate(() => window.dispatchEvent(new Event('focus')));
     await win.waitForFunction((t) => document.querySelector('#connect-state').innerText === t, `${hmC} 만듦 · 열지 못함`, { timeout: 10_000 });
     check('settings.connect-open-failed-status', true);
+    check('settings.connect-folder-ok-has-no-state', (await win.locator('#connect-folder-state').count()) === 0);
+    // 고른 폴더가 지워졌으면 그 줄에 상태값 '폴더 없음', 열기는 잠기고 변경으로 다시 고른다
+    await patch({ 'GET /api/connect': { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: true }, folder: { path: 'D:/claude-tasks/pfa', made_at: null, state: 'missing_folder' } } });
+    await sleep(3200);
+    await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await win.waitForFunction(() => document.querySelector('#connect-folder-state')?.innerText === '폴더 없음', null, { timeout: 10_000 });
+    check('settings.connect-missing-folder-state', (await win.isDisabled('#connect-open')) && (await win.innerText('#connect-pick')) === '변경'
+      && (await win.innerText('#connect-folder')) === 'D:/claude-tasks/pfa');
     await win.locator('#summarizer button[data-v="app"]').click();
     await sleep(500);
     check('settings.connect-rows-hidden-for-app', (await win.locator('#connect-state').count()) === 0 && (await win.locator('#connect-folder').count()) === 0);
-    check('settings.collector-row-hidden-for-app', (await win.locator('#collector-state').count()) === 0);
+    check('settings.collector-row-stays-for-app', (await win.locator('#collector-state').count()) === 1
+      && (await win.locator('#set-brief .l b').allInnerTexts()).join() === '시각,항목 수,휴장일 건너뛰기,요약 담당,수집기', await win.locator('#set-brief .l b').allInnerTexts());
     await win.locator('#summarizer button[data-v="mcp"]:not([disabled])').click();
     await sleep(400);
     await win.locator('#set-brief [role="switch"]').click();
@@ -749,6 +772,26 @@ async function main() {
     await win.evaluate(() => { window.location.hash = '#/settings/display'; });
     await waitScreen(win, 'app:settings');
     await win.click('#theme [data-v="system"]');
+
+    // AI 설치(가짜): 창을 따로 띄우지 않고 그 줄에서 돈다. 진행 막대 + 설치 출력의 마지막 줄 + 걸린 시간 + 취소
+    const missing = PROVIDERS.map((p) => (p.id === 'codex' ? { ...p, installed: false, version: null, logged_in: false } : p));
+    const installing = job({ kind: 'install', url: null, seconds: 42, line: 'Downloading codex 0.144.3' });
+    await patch({ 'GET /api/llm/providers': missing, 'GET /api/llm/providers?refresh=1': missing, 'GET /api/llm/jobs': { codex: { login: null, install: installing } },
+      'DELETE /api/llm/codex/install': { ok: true } });
+    await win.reload();
+    await win.evaluate(() => { window.location.hash = '#/settings/ai'; });
+    await win.locator('[data-provider="codex"] [data-install="running"]').waitFor({ timeout: 15_000 });
+    const instRow = (await win.innerText('[data-provider="codex"]')).replace(/\n/g, ' / ');
+    check('ai.install-runs-in-app', /설치 중/.test(instRow) && instRow.includes('Downloading codex 0.144.3') && instRow.includes('0:42') && /취소/.test(instRow)
+      && (await win.locator('[data-provider="codex"] [data-install="running"] [role="progressbar"]').count()) === 1
+      && (await win.locator('[data-provider="codex"] [data-act="install"]').count()) === 0, instRow);
+    await win.locator('[data-provider="codex"]').scrollIntoViewIfNeeded();
+    await shot(win, 'app-settings-ai-installing-1280-light');
+    await patch({ 'GET /api/llm/jobs': { codex: { login: null, install: { ...installing, state: 'cancelled', line: null } } } });
+    await win.locator('[data-provider="codex"] [data-act="cancel-install"]').click();
+    await win.locator('[data-provider="codex"] [data-act="install"]').waitFor({ timeout: 10_000 });
+    check('ai.install-cancel', (await calls()).some((c) => c.key === 'DELETE /api/llm/codex/install') && /설치 안 됨/.test(await win.innerText('[data-provider="codex"]'))
+      && (await win.locator('[data-provider="codex"] [role="alert"]').count()) === 0);
 
     const unknown = (await calls()).filter((c) => !(c.key in fake) && c.key !== 'POST /api/login/password');
     check('fake.no-unexpected-requests', unknown.length === 0, unknown.map((c) => c.key));

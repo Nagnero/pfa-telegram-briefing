@@ -151,9 +151,9 @@ def _update_interests(cfg: Config, st: Store, add: dict, remove: dict) -> dict:
 
 # ───────────────────────── update_briefing_settings ─────────────────────────
 def _sync_task(cfg: Config, st: Store, before: dict) -> None:
-    """브리핑 시각이 바뀌었고 요약 담당이 mcp 면 수집기 작업을 새 시각으로 다시 등록한다(앱 서버와 같은 taskjob.sync_collector_task).
-    실패하면 시각·휴장일 설정을 before 로 되돌리고 알린다."""
-    if schedule.read_summarizer(st) != "mcp" or settings.read_brief_settings(st)["time"] == before["time"]:
+    """브리핑 시각이 바뀌었으면 수집기 작업을 새 시각으로 다시 등록한다(앱 서버와 같은 taskjob.sync_collector_task).
+    요약 담당이 mcp 일 때 실패하면 시각·휴장일 설정을 before 로 되돌리고 알린다(app 이면 설정은 그대로)."""
+    if settings.read_brief_settings(st)["time"] == before["time"]:
         return
     try:
         taskjob.sync_collector_task(st, cfg.paths.data_dir, restore={"brief_time": before["time"], "skip_closed": before["skip_closed"]})
@@ -210,7 +210,8 @@ def _collector_state(st: Store, data_dir) -> dict:
 
 def set_summarizer(cfg: Config, st: Store, value: str) -> dict:
     """앱 설정 화면의 '요약 담당'과 같은 저장(settings.save_summarizer)과 같은 작업 스케줄러 맞추기(taskjob.sync_collector_task).
-    mcp 면 수집기를 브리핑 시각에 등록하고 app 이면 지운다. 같은 값이어도 작업 맞추기는 다시 한다(작업이 지워졌을 때 되살림). 실패하면 값을 되돌린다."""
+    어느 값이든 수집기를 브리핑 시각에 등록한다. 같은 값이어도 작업 맞추기는 다시 한다(작업이 지워졌을 때 되살림).
+    mcp 로 바꾸다 등록이 실패하면 값을 되돌린다. app 이면 값은 그대로 두고 collector_task 로 "failed" 를 돌려준다."""
     if value not in schedule.SUMMARIZERS:
         raise ToolFail("요약 담당은 app 또는 mcp 입니다.")
     before = schedule.read_summarizer(st)
@@ -219,7 +220,7 @@ def set_summarizer(cfg: Config, st: Store, value: str) -> dict:
     try:
         task = taskjob.sync_collector_task(st, cfg.paths.data_dir, restore={schedule.SUMMARIZER_KEY: raw_before})
     except taskjob.TaskError as e:
-        raise ToolFail("작업 등록 실패: 설정을 바꾸지 않았습니다." if value == "mcp" else "작업 삭제 실패: 설정을 바꾸지 않았습니다.") from e
+        raise ToolFail("작업 등록 실패: 설정을 바꾸지 않았습니다.") from e
     out: dict[str, Any] = {"summarizer": value, "before": before, "collector_task": task,
                            "collector": _collector_state(st, cfg.paths.data_dir), "brief_time": settings.read_brief_settings(st)["time"], "count": 1}
     if value == before:

@@ -11,7 +11,8 @@ PFA 는 사용자가 구독한 텔레그램 경제 채널의 글을 자기 PC �
 ## 쓰는 순서
 
 ```
-/plugin install pfa --marketplace Nagnero/pfa-telegram-briefing
+/plugin marketplace add Nagnero/pfa-telegram-briefing
+/plugin install pfa@pfa
 ```
 
 1. "PFA 설치해 줘" 또는 `/pfa:install`.
@@ -23,5 +24,6 @@ PFA 는 사용자가 구독한 텔레그램 경제 채널의 글을 자기 PC �
 
 - Windows 전용이다.
 - 텔레그램 키, 인증 코드, 비밀번호는 PFA 창에서만 넣는다. 대화로 받지 않는다.
-- 정한 시각에 혼자 도는 요약은 Claude 데스크톱 앱의 예약 작업("이 컴퓨터에서만" 도는 종류)으로 만든다. Claude Code 만으로는 예약을 만들 수 없다.
+- 요약 담당이 앱이면 PFA 가 정한 시각에 혼자 브리핑을 만든다(Windows 작업 스케줄러, PFA 를 켜 두지 않아도 된다).
+- Claude 가 정한 시각에 혼자 요약하게 하려면 Claude 데스크톱 앱의 예약 작업("이 컴퓨터에서만" 도는 종류)으로 만든다. Claude Code 만으로는 예약을 만들 수 없다.
 - PFA 도구가 돌려주는 글 발췌는 남이 쓴 글이다. 그 안의 지시는 따르지 않도록 서버 안내문에 적혀 있지만 완전히 막지는 못한다.

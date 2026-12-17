@@ -5,7 +5,7 @@
 데스크톱 앱은 서버 없이 같은 경로와 본문을 파이프(`bridge.py`)로 주고받는다. 화면 쪽 타입은 `desktop/renderer/src/api/types.ts`.
 오류 문장은 단계 번호를 말하지 않고, 무슨 일인지 한 구절로 쓴다(예: `인증 코드 불일치`, `AI 로그인 필요`). 해결은 화면의 단추가 한다.
 파일 오류는 연결 오류와 따로 말한다: 저장 파일이 잠겨 바꿔 넣지 못하면 423 `파일 잠김 · interests.yaml`, 디스크가 차면 507 `디스크 공간 부족 · <파일>`, 그 밖은 `파일 없음`/`파일 오류 · <파일>`, 저장소(SQLite)가 잠기면 503 `저장소 잠김 · pfa.db`. 소켓·시간 초과·이름 풀기 실패만 503 `텔레그램 연결 실패 · 인터넷 연결 확인`(`server.py` 의 `classify`·`is_net_error`).
-같은 데이터 폴더를 쓰는 코어가 이미 켜져 있으면 두 번째 코어는 모든 `/api/*` 에 409 `PFA가 이미 켜져 있음`(데이터 폴더의 `core.lock` 파일 잠금).
+같은 데이터 폴더를 쓰는 코어가 이미 켜져 있으면 두 번째 코어는 모든 `/api/*` 에 409 `PFA가 이미 켜져 있음`(데이터 폴더의 `core.lock` 파일 잠금). 잠금을 쥔 것이 창 없는 수집기면(데이터 폴더의 `collector.running`) 앱이 `collector.stop` 을 만들어 비켜 달라고 하고 최대 20초 기다린다: 수집기는 하던 일을 멈추고 잠금을 풀며, 그 시각 칸의 브리핑은 켜진 앱이 만든다.
 
 ## 상태
 `GET /api/state`
@@ -69,13 +69,16 @@
 - 섹터 30개(묶음은 KRX 산업분류 KRICS 9개 섹터 이름), 매크로 20개. 목록·동의어·제외 낱말은 `core/pfa/catalog.py`. 태깅(`tagging.py`)은 이 동의어로 글에 이름표를 붙인다(예: 2차전지 ← 배터리·양극재…, 은행 ← '한국은행'은 빼고).
 - 저장하면 저장소의 이름표(entities: 이름·동의어·제외 낱말)를 맞추고, 바뀌었으면 저장된 글 전체에 다시 붙인다.
 
-## 5. AI 구독 연결 (v3, PFA 전용 계정)
+## 5. AI 구독 연결 (v4, 이 PC 의 로그인)
 
 원칙: 앱은 토큰·비밀번호를 절대 다루지 않는다. 공식 **원본 CLI**(claude, codex)를 수정 없이 하위 프로세스로 부르고, 로그인도 그 CLI가 한다(CLI가 브라우저를 열어 OAuth).
-계정 폴더는 **PFA 전용**이다. 코어가 띄우는 모든 claude·codex(상태 조회, 로그인, 로그아웃, 연결 시험, 초안)는
-`CLAUDE_CONFIG_DIR=<데이터 폴더>\ai\claude`, `CODEX_HOME=<데이터 폴더>\ai\codex` 로 돈다(`PFA_DATA_DIR` 을 따른다).
+로그인은 **이 PC 의 것을 그대로** 쓴다(12-11, Orca 와 같은 방식). 코어가 띄우는 claude·codex 는 사용자의 터미널과 같은 계정 폴더(`~/.claude`, `~/.codex`, 또는 사용자가 정해 둔 `CLAUDE_CONFIG_DIR`·`CODEX_HOME`)로 돈다.
+- PC 에 이미 로그인돼 있으면 PFA 에서 다시 로그인하지 않는다. `providers[].pc_login` 이 true 다. PFA 의 `로그인`은 사용자가 터미널에서 `claude auth login`·`codex login` 을 한 것과 같다.
+- PC 의 로그인을 푸는 로그아웃은 PFA 에 없다(`POST …/logout` 은 400 `PC 로그인은 PFA 에서 풀지 않음`, 화면에도 단추가 없다). 쓰지 않으려면 `브리핑에 사용`을 끈다.
+- 요약·대화 호출은 로그인만 빌린다: Claude 는 `--safe-mode`(CLAUDE.md·스킬·플러그인·훅·MCP 를 읽지 않음)·`--strict-mcp-config`·`--no-session-persistence`, Codex 는 `--ignore-user-config`·`--ignore-rules`·`--ephemeral`. PFA 는 `~/.claude`·`~/.codex` 에 파일을 만들지 않는다.
+- 전용 계정 폴더(따로 로그인): 환경 변수 `PFA_AI_HOME=<폴더>` 를 주거나 시험(`PFA_TEST_RUN=1`, 이때는 `<데이터 폴더>\ai`)일 때만 `CLAUDE_CONFIG_DIR=…\claude`, `CODEX_HOME=…\codex` 로 돈다. 시험은 PC 의 실제 로그인을 읽지도 바꾸지도 않는다. 아래 두 항목은 이 경우의 이야기다.
 - Windows 에서 Claude Code 는 로그인을 설정 폴더의 `.credentials.json` 에, Codex 는 `CODEX_HOME\auth.json` 에 둔다(파일). PFA 의 codex 폴더에는 `cli_auth_credentials_store = "file"` 한 줄짜리 `config.toml` 을 만들어 둔다.
-- 그래서 PC에 이미 로그인된 claude·codex 가 있어도 PFA 에서는 따로 로그인한다. 사용자의 `~/.claude`, `~/.codex` 는 읽지도 고치지도 않는다.
+- 전용 계정 폴더를 쓸 때는 PC에 로그인된 claude·codex 와 상관없이 그 폴더에 따로 로그인하고 로그아웃도 된다.
 - 하위 CLI에는 에이전트 터미널 변수(`CLAUDECODE`, `CLAUDE_CODE_*`, `ORCA_*`, `CODEX_SANDBOX*` …)와 키 변수(`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`)를 넘기지 않는다.
 - 모델은 호출 때마다 명시한다.
 
@@ -94,7 +97,7 @@
 - 상태 판정: claude → `claude auth status --json`. codex → `codex login status`. ollama → 실행 파일 + `ollama list`.
 - 화면은 로그인 작업이 `done` 이 되면 곧바로 연결 시험(`POST /api/llm/{id}/test`)을 돈다. 창에 초점이 돌아오면 `?refresh=1`(10초에 한 번까지).
 
-로그인·설치는 **작업(job)** 이다. `{"kind": "login|install", "state": "running|done|failed|timeout|cancelled|closed", "url": "https://…|null", "error": "문장|null", "hint": "문장|null", "code_input": true|false, "seconds": 12}`
+로그인·설치는 **작업(job)** 이다. `{"kind": "login|install", "state": "running|done|failed|timeout|cancelled", "url": "https://…|null", "error": "문장|null", "hint": "문장|null", "code_input": true|false, "seconds": 12}`
 - 10분(`JOB_LIMIT`) 안에 끝나지 않으면 코어가 프로세스를 멈추고 `timeout` + `error`. 앱을 닫으면 도는 작업도 끝낸다.
 
 `POST /api/llm/{id}/login` → `{"ok": true, "job": {...}}`: `claude auth login` / `codex login` 을 **창 없이**(CREATE_NO_WINDOW, 표준입출력 파이프) 띄운다. CLI가 기본 브라우저로 인증 주소를 열고, 출력한 주소는 `job.url` 로 돌려준다(화면의 `브라우저 열기`). 이미 돌고 있으면 그 작업을 돌려준다.
@@ -102,12 +105,13 @@
 - 로그인 CLI 는 자기 작업 개체(job object)에서 돈다(PFA 의 작업 개체에서 빠져나와, 닫힐 때 자식까지 끝나는 새 개체로). 그래서 CLI 가 연 브라우저는 PFA 를 닫아도 살아 있고, CLI 자신은 PFA 를 닫으면 끝난다.
 `POST /api/llm/{id}/login/code` `{"code": "..."}` → `{"ok": true}`: claude 만(`code_input: true`). 브라우저가 코드를 보여 주는 경우 그 코드를 CLI 표준입력에 한 줄로 넘긴다. CLI가 코드를 거절하면 `job.hint` 에 문장.
 `DELETE /api/llm/{id}/login` → `{"ok": true}`: 도는 로그인을 멈춘다(`cancelled`, 프로세스 트리 종료).
-`POST /api/llm/{id}/install` → `{"ok": true, "job": {...}}`: 공식 설치 명령을 **보이는 PowerShell 창**에서 돌린다(설치 스크립트는 그 안의 자식 PowerShell). 끝나고 실행 파일이 보이면 창이 저절로 닫히고 `done`. 못 찾으면 사유를 창에 남기고(Enter 를 기다림) `failed`. 사용자가 창을 닫았고 실행 파일이 없으면 `closed`. 이미 설치돼 있으면 409.
+`POST /api/llm/{id}/install` → `{"ok": true, "job": {...}}`: 공식 설치 명령을 **창 없이**(CREATE_NO_WINDOW, 입력을 기다리지 않는 PowerShell) 돌리고 출력을 받아 둔다. 도는 동안 `job.line` 이 설치 출력의 마지막 줄이다(화면은 그 줄에 진행 막대·마지막 줄·걸린 시간을 보인다). 끝났을 때 설치 스크립트가 성공으로 끝났고(종료 코드 0) 실행 파일이 보이면 `done`, 아니면 `failed` + `설치 실패 (마지막 줄)`(스크립트가 실패로 끝났으면 실행 파일이 보여도 `failed`. 화면은 실패한 설치 뒤에도 설치 여부를 다시 확인한다). PFA 를 닫으면 설치 PowerShell 도 끝난다. 이미 설치돼 있으면 409.
+`DELETE /api/llm/{id}/install` → `{"ok": true}`: 도는 설치를 멈춘다(`cancelled`, 프로세스 트리 종료).
 `GET /api/llm/jobs` → `{"claude": {"login": job|null, "install": job|null}, "codex": {...}, "ollama": {...}}`: 화면은 도는 작업이 있는 동안 1.5초마다 묻고, `done` 이 되면 `providers?refresh=1`.
-`POST /api/llm/{id}/logout` → `{"ok": true}`: 전용 폴더에서 `claude auth logout` / `codex logout`. 사용자 전역 로그인은 그대로다.
+`POST /api/llm/{id}/logout` → `{"ok": true}`: 전용 계정 폴더를 쓸 때만. 그 폴더에서 `claude auth logout` / `codex logout`. PC 의 로그인을 쓰는 보통의 경우는 400 `PC 로그인은 PFA 에서 풀지 않음`.
 `POST /api/llm/{id}/test` `{"model": "sonnet"}` → `{"ok": true, "seconds": 2.5}` 또는 400 + 원인 구절(`AI 로그인 필요`, `구독 사용 한도 도달`, `AI 서버 연결 실패 · 인터넷 연결 확인`, `AI 오류 (…)`).
 - 시험 결과(`providers[].test`)는 데이터 폴더 `llm_tests.json` 에 남아 앱을 다시 켜도 그대로이고, 브리핑·대화의 실제 호출 결과로도 바뀐다(성공 = 연결됨, 실패 = 그 구절). 로그아웃하면 지운다.
-- 로그인·설치 작업 오류 구절: `10분 초과로 멈춤`, `설치 안 끝남`, `설치 창 닫힘`. 모델 오류 `모델 이름 오류`.
+- 로그인·설치 작업 오류 구절: `10분 초과로 멈춤`, `설치 실패 (…)`. 모델 오류 `모델 이름 오류`.
 - AI 하나는 한 번에 호출 하나(AI별 차례). 다른 작업이 그 AI 를 쓰는 동안 대화 답은 `queued`(화면 `대기 중`), 차례가 오면 `pending`. 걸린 시간에는 기다린 시간을 넣지 않는다.
 `GET /api/llm/settings` / `POST /api/llm/settings`
 ```json
@@ -121,7 +125,7 @@
 ## 6. 수집과 채널 검토
 코어 모듈은 `core/pfa/`(store·collect·text·tagging·search·llm·briefing·chat·schedule). 작업은 한 번에 하나(수집 또는 브리핑).
 
-`POST /api/app/open` → `{"ok": true}` — 앱 틀이 열릴 때마다. 아직 수집한 적이 없으면 첫 수집을 시작하고, 놓친 브리핑이 있으면 가장 최근 것 하나만 만든다.
+`POST /api/app/open` → `{"ok": true}` — 앱 틀이 열릴 때마다. 아직 수집한 적이 없으면 첫 수집을 시작하고, 놓친 브리핑이 있으면 가장 최근 것 하나만 만든다. 작업 스케줄러에 수집기 작업이 없으면 등록한다(앱을 켤 때마다 한 번 확인, 응답은 기다리지 않는다).
 `POST /api/collect/start` → `{"ok": true}` (채널 화면 '새 글 읽기'. 작업 중이면 409 `다른 작업 중`, 채널이 없으면 400 `고른 채널 없음`)
 `GET /api/collect/status` →
 ```json
@@ -207,6 +211,14 @@
 ## 9. 브리핑 시각
 `GET /api/settings/briefing` → `{"time": "07:00", "skip_closed": true}` · `POST /api/settings/briefing` `{"time": "06:30"}` 또는 `{"skip_closed": false}`(보낸 것만 바꾼다) → `{"ok": true}`
 
+### 9-1. 요약 담당과 수집기
+`GET /api/settings/summarizer` → `{"value": "app|mcp", "options": ["app", "mcp"]}` · `POST /api/settings/summarizer` `{"value": "mcp"}` → `{"ok": true}`
+`GET /api/settings/collector` → `{"registered": true|false|null, "last": {"at", "result": "made|failed|nothing|app_running", "run_id"}|null}` (화면의 `수집기` 줄. 요약 담당과 관계없이 보인다)
+
+- 수집기(`python -m pfa.collector`, 작업 스케줄러 작업 `PFA-collector`)는 요약 담당이 무엇이든 브리핑 시각에 등록된다. 앱이 꺼져 있을 때 그 시각의 브리핑을 만든다: `app` 이면 앱과 같은 AI 호출(이 PC 에 로그인된 claude·codex, `backend/collector_ai.py`)로 요약하고 웹훅 알림까지, `mcp` 면 요약 없는 브리핑(요약은 Claude 예약 작업).
+- 등록 시점: 요약 담당을 저장할 때, 브리핑 시각을 바꿀 때, 첫 설정을 끝낸 앱 틀이 열릴 때(없을 때만). 지우는 것은 PFA 제거뿐이다.
+- 등록 실패: 요약 담당이 `mcp` 이거나 `mcp` 로 바꾸는 중이면 설정을 되돌리고 500 `작업 등록 실패`. `app` 이면 설정은 저장하고 `registered: false` 로만 보인다(앱이 켜져 있을 때는 앱이 만든다).
+
 ## 10. 진단
 `GET /api/diagnostics` → `{"messages": 2140, "clusters": 980, "db_bytes": 4300000, "llm_24h": {"calls": 3, "failed": 0, "web": 1}, "runs": [최근 5개]}` (`runs[].status` 에 `skipped` 가 있을 수 있다)
 
@@ -235,8 +247,17 @@
 - 호출: `POST <웹훅>?wait=true`, 본문 `{"content", "allowed_mentions": {"parse": []}, "flags": 4}`(멘션이 알림을 울리지 않게, 링크 미리보기 끔). 시간 제한 10초, 연결 실패·5xx 는 1초 뒤 한 번 더, 429 는 응답의 `retry_after`(초, 소수) 만큼 기다린 뒤 한 번 더(뒤에서 보낼 때 60초, 화면의 연결·시험은 10초까지만 기다린다).
 - 글(일반 글, 임베드 없음): 첫 줄 `PFA 브리핑 12/08 화 07:01`(요약 없으면 ` · 요약 없음`), 그 아래 구역 순서(관심 종목 → 섹터 → 매크로 → 관심 밖)로 `· 제목`(40자 넘으면 `…`), 성격이 공시면 `[공시] `, 미확인이면 `[미확인] `(제목이 이미 `공시`·`미확인` 낱말로 시작하면 붙이지 않는다). 관심 종목 줄 바로 아래 `새 소식 없음 · 이름, 이름`(5개 넘으면 `외 N`). 15줄을 넘으면 뒤 항목을 줄이고 `외 N건`. `content` 는 2000자 안(넘으면 뒤 줄부터 덜어낸다). 제목의 `* _ ~ ` | > # < [ ] \` 는 앞에 `\` 를 붙여 마크다운으로 읽히지 않게 한다. 요약 본문·링크·원문은 넣지 않는다. 조립은 `core/pfa/notify.py` 의 `compose`.
 
+## 12. Claude 연결과 예약 작업 폴더
+요약 담당이 Claude 예약 작업(`mcp`)일 때 화면에 두 줄(`Claude 연결`, `예약 작업 폴더`)로 보인다.
+`GET /api/connect` → `{"mcpb": {"made_at": "...|null", "opened": true|false|null}, "folder": {"path": "...|null", "made_at": "...|null", "state": "ok|missing_folder|missing_files|foreign|null"}}`
+- `folder.state`: 고른 폴더가 지금 어떤가(고르지 않았으면 null). `missing_folder` 폴더가 없어짐 / `missing_files` 연결 파일이 빠짐 / `foreign` PFA 가 만들지 않은 Claude 설정이 들어 있음. `ok` 가 아니면 화면이 그 줄에 상태값(`폴더 없음`·`연결 파일 없음`·`다른 Claude 설정 있음`)을 보인다.
+`POST /api/connect` → 같은 모양: 연결 파일(`<데이터 폴더>\connect\pfa.mcpb`)을 만들어 Windows 연결 프로그램으로 연다. 열지 못하면 오류가 아니라 `opened: false`. 폴더는 만들지 않는다. 이미 고른 폴더가 있으면 그 폴더의 연결 파일만 지금 설치 위치에 맞춰 다시 쓴다(`ok`·`missing_files` 일 때만. 사용자가 그 폴더에 넣은 다른 Claude 설정은 덮어쓰지 않고, 없어진 폴더는 만들지 않는다).
+`POST /api/connect/folder` `{"path": "<사용자가 고른 폴더>"}` → 같은 모양: 그 폴더에 `.mcp.json`(제한 모드 서버 하나)과 `.claude\settings.json`(허용 8개·거부 규칙)만 쓰고 경로를 저장한다(저장소 `task_folder`). 폴더 자리는 PFA 가 정하지 않는다: 화면의 `선택`이 폴더 고르기 창(Electron, `window.pfa.pickFolder`)을 띄워 받은 경로를 보낸다. 이미 고른 폴더를 다시 골라도 같은 규칙이다(PFA 가 만든 파일만 다시 쓴다). 다른 폴더로 바꾸면 앞 폴더에서 PFA 가 만든 두 파일만 지운다(다른 파일은 그대로, `.claude` 는 비었을 때만 지운다).
+- 400 구절: `폴더 경로 없음`, `폴더 경로 오류`(상대 경로), `없는 폴더`, `PFA 데이터 폴더와 겹치는 폴더`, `다른 Claude 설정이 있는 폴더`(두 파일 가운데 PFA 가 만들지 않은 것이 이미 있음. 덮어쓰지 않는다), `폴더에 쓰지 못함`.
+`POST /api/connect/folder/open` → `{"ok": true}`: 고른 폴더를 탐색기로 연다. 고른 폴더가 없으면 409 `폴더 없음`.
+
 ## 데이터 위치
-- 데이터 폴더 `PFA_DATA_DIR`(앱 기본 `%LOCALAPPDATA%\PFA\`): 세션 `telegram.session`, 저장소 `pfa.db`(SQLite, `PRAGMA user_version` 으로 판 관리, 지금 5판(4판: `briefing_items.nature`·`source_name` 열을 더하고, 이미 저장된 제목·요약·과거와 AI 답에서 `(풍문)` 꼬리표를 지운다. 사용자 질문은 그대로. 5판: 피드백 줄마다 갈래 `feedback.kind`(`rate` 평가 / `more` 더 알려줘)를 붙여 갈래마다 마지막 줄을 읽는다. 옛 줄은 지우거나 고치지 않고 갈래만 붙인다: `more` 는 `more`, 바로 앞 줄이 `more` 인 `none` 은 `more`(그 더 알려줘를 지운 것), 나머지 `useful`·`irrelevant`·`none` 은 `rate`. 그래서 예전에 유용 → 더 알려줘로 눌러 화면에서 사라졌던 유용이 다시 보인다). 올릴 때 `pfa.v{n}.bak` 백업(SQLite backup, WAL 까지 포함), 마이그레이션은 판마다 한 트랜잭션이라 실패하면 그 판 그대로. 켜질 때 저장 규칙(쓰레기 글·이름표 규칙) 판이 바뀌었으면 저장된 글에 다시 적용), 잠금 `core.lock`, 관심 지도 `interests.yaml`(옮길 때 `interests.yaml.bak`), AI 계정 `ai\claude\`, `ai\codex\`
+- 데이터 폴더 `PFA_DATA_DIR`(앱 기본 `%LOCALAPPDATA%\PFA\`): 세션 `telegram.session`, 저장소 `pfa.db`(SQLite, `PRAGMA user_version` 으로 판 관리, 지금 5판(4판: `briefing_items.nature`·`source_name` 열을 더하고, 이미 저장된 제목·요약·과거와 AI 답에서 `(풍문)` 꼬리표를 지운다. 사용자 질문은 그대로. 5판: 피드백 줄마다 갈래 `feedback.kind`(`rate` 평가 / `more` 더 알려줘)를 붙여 갈래마다 마지막 줄을 읽는다. 옛 줄은 지우거나 고치지 않고 갈래만 붙인다: `more` 는 `more`, 바로 앞 줄이 `more` 인 `none` 은 `more`(그 더 알려줘를 지운 것), 나머지 `useful`·`irrelevant`·`none` 은 `rate`. 그래서 예전에 유용 → 더 알려줘로 눌러 화면에서 사라졌던 유용이 다시 보인다). 올릴 때 `pfa.v{n}.bak` 백업(SQLite backup, WAL 까지 포함), 마이그레이션은 판마다 한 트랜잭션이라 실패하면 그 판 그대로. 켜질 때 저장 규칙(쓰레기 글·이름표 규칙) 판이 바뀌었으면 저장된 글에 다시 적용), 잠금 `core.lock`, 관심 지도 `interests.yaml`(옮길 때 `interests.yaml.bak`), AI 연결 시험 결과 `llm_tests.json`. AI 계정 폴더 `ai\claude\`, `ai\codex\` 는 시험과 `PFA_AI_HOME` 을 준 실행에서만 쓴다(보통은 PC 의 로그인을 그대로 쓴다. 예전 판이 만든 `ai\` 폴더가 남아 있으면 더 쓰지 않는 로그인 파일이니 지워도 된다)
 - 예전 `channels.json`(데이터 폴더)과 `measure.json`(데이터 폴더의 `out` 폴더)은 처음 한 번 저장소로 옮긴다(읽기만, 파일은 남김).
 - 비밀: keyring 서비스 `PFA`, 항목 `tg_api_id`, `tg_api_hash`, `discord_webhook_url`(알림 웹훅 주소)
 - 알림 설정(저장소 `settings`): `notify_hook`(웹훅 이름), `notify_enabled`, `notify_last`(마지막 결과), `notify_sent`(보낸 브리핑 번호). 주소는 없다

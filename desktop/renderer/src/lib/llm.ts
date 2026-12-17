@@ -45,19 +45,21 @@ export function anyRunning(jobs: LlmJobs | undefined): boolean {
   return Object.values(jobs ?? {}).some((j) => isRunning(j.login) || isRunning(j.install));
 }
 
-/** 직전 조회에서 돌던 작업 가운데 성공으로 끝난 것(상태를 다시 확인할 AI) */
-export function finishedJobs(prev: LlmJobs | undefined, next: LlmJobs): string[] {
+/** 직전 조회에서 돌던 작업 가운데 상태를 다시 확인할 AI: 성공으로 끝난 것과 실패로 끝난 설치(실패해도 실행 파일이 남았을 수 있다).
+ *  succeededOnly: 성공으로 끝난 것만(곧바로 연결 시험을 돌릴 AI. 실패한 설치 뒤에는 시험을 돌리지 않는다: 사용자가 바라지 않은 AI 호출이 된다) */
+export function finishedJobs(prev: LlmJobs | undefined, next: LlmJobs, succeededOnly = false): string[] {
   const out: string[] = [];
   for (const [id, j] of Object.entries(next)) {
     for (const kind of ['login', 'install'] as const) {
-      if (isRunning(prev?.[id]?.[kind]) && j[kind]?.state === 'done') out.push(id);
+      const state = j[kind]?.state;
+      if (isRunning(prev?.[id]?.[kind]) && (state === 'done' || (!succeededOnly && kind === 'install' && state === 'failed'))) out.push(id);
     }
   }
   return [...new Set(out)];
 }
 
-/** 화면에 남길 작업 오류: 실패·시간 초과·창 닫힘만(취소와 성공은 남기지 않는다) */
+/** 화면에 남길 작업 오류: 실패·시간 초과만(취소와 성공은 남기지 않는다) */
 export function jobError(j: LlmJob | null | undefined): string | null {
-  if (!j || !['failed', 'timeout', 'closed'].includes(j.state)) return null;
+  if (!j || !['failed', 'timeout'].includes(j.state)) return null;
   return j.error || '끝나지 않았습니다.';
 }

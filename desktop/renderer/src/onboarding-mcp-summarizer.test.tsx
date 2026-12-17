@@ -173,12 +173,17 @@ describe('설정 > 브리핑의 수집기 줄', () => {
   });
   const line = () => document.querySelector('#collector-state')?.textContent;
 
-  it('요약 담당이 앱이면 줄이 없고, Claude 예약 작업이면 등록됨·마지막 결과가 상태값으로 보인다', async () => {
+  it('요약 담당이 무엇이든 줄이 있고, 등록됨·마지막 결과가 상태값으로 보인다', async () => {
     window.location.hash = '#/settings/brief';
     mockBridge(base('app', { registered: false, last: null }));
     renderWithQuery(<Shell state={READY} />);
     await screen.findByText('요약 담당');
-    expect(line()).toBeUndefined();
+    await waitFor(() => expect(line()).toBe('등록 안 됨')); // 앱이 요약할 때도 수집기가 돈다(앱이 꺼져 있을 때)
+    cleanup();
+
+    mockBridge(base('app', { registered: true, last: { at: new Date().toISOString(), result: 'app_running', run_id: null } }));
+    renderWithQuery(<Shell state={READY} />);
+    await waitFor(() => expect(line()).toMatch(/^등록됨 · 마지막 \d\d:\d\d 앱 실행 중$/));
     cleanup();
 
     mockBridge(base('mcp', { registered: true, last: { at: new Date().toISOString(), result: 'made', run_id: 3 } }));
@@ -204,7 +209,7 @@ describe('설정 > 브리핑의 수집기 줄', () => {
     renderWithQuery(<Shell state={READY} />);
     fireEvent.click(await screen.findByRole('radio', { name: 'Claude 예약 작업' }));
     expect((await screen.findByRole('alert')).textContent).toBe('작업 등록 실패');
-    await waitFor(() => expect(line()).toBeUndefined());
+    await waitFor(() => expect(line()).toBe('등록 안 됨'));
   });
 });
 

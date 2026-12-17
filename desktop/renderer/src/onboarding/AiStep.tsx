@@ -1,6 +1,6 @@
 // 요약 담당 고르기 + 요약에 쓸 AI 연결. 하나만 로그인돼도 계속할 수 있다(연결 시험이 한도·오프라인으로 실패해도: 코어는 요약 없는 브리핑과 '다시 요약'을 만든다).
 // 요약 담당이 Claude 예약 작업이면 로그인이 없어도 계속할 수 있고, 첫 브리핑은 요약 대기로 만들어진다.
-// 로그인이 끝나면 연결 시험은 저절로 돈다. 시험 실패는 그 줄의 상태값으로 남는다. 계정은 PFA 전용.
+// 로그인이 끝나면 연결 시험은 저절로 돈다. 시험 실패는 그 줄의 상태값으로 남는다. 계정은 이 PC 에 로그인된 것을 그대로 쓴다.
 import { useState } from 'react';
 import { ProviderList } from '../components/ProviderList';
 import { ConnectRows } from '../components/ConnectRows';

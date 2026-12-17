@@ -129,7 +129,7 @@ def test_collector_state_api_three_values(fake):
         st.put(collector.LAST_KEY, {"at": "2026-12-10T22:00:05+00:00", "result": "failed", "code": 1, "run_id": None})
         assert c.get("/api/settings/collector").json()["last"]["result"] == "failed"
         assert c.post("/api/settings/summarizer", json={"value": "app"}).json() == {"ok": True}
-        assert c.get("/api/settings/collector").json()["registered"] is False
+        assert c.get("/api/settings/collector").json()["registered"] is True       # app 이어도 수집기는 남는다(요약까지 한다)
 
 
 def test_collector_state_api_unknown_when_check_fails(fake, monkeypatch):

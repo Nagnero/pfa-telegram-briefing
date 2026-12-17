@@ -1,6 +1,8 @@
 // AI 연결 상태와 조작. 첫 실행의 AI 연결 화면과 설정 > AI 연결이 함께 쓴다.
-// 원칙(API.md 5절): 앱은 비밀번호·토큰을 다루지 않는다. 로그인은 PFA 전용 계정 폴더로 띄운 공식 CLI가 한다.
-// 로그인·설치가 도는 동안 1.5초마다 작업 상태(/api/llm/jobs)만 묻고, 성공으로 끝나면 AI 상태를 다시 읽고 곧바로 연결 시험을 돈다.
+// 원칙(API.md 5절): 앱은 비밀번호·토큰을 다루지 않는다. 로그인은 공식 CLI가 하고, 이 PC 의 로그인을 그대로 쓴다(이미 로그인돼 있으면 다시 하지 않는다).
+// 설치도 앱 안에서 돈다(창을 따로 띄우지 않는다): 도는 동안 그 줄에 설치 출력의 마지막 줄을 보이고, 끝나면 설치 여부를 다시 확인한다.
+// 로그인·설치가 도는 동안 1.5초마다 작업 상태(/api/llm/jobs)만 묻는다. 끝나면 AI 상태를 다시 읽고(실패한 설치도: 실행 파일이 남았을 수 있다),
+// 성공으로 끝난 것만 곧바로 연결 시험을 돈다.
 // 설치·로그인 상태는 창에 초점이 돌아올 때 다시 읽는다(따로 '다시 확인' 단추를 두지 않는다).
 // 모델·'브리핑에 사용'·기본 AI 는 조용히 저장한다(0.4초 모아서, 요청은 한 번에 하나, 마지막 값이 남는다).
 // 실패하면 저장된 값으로 되돌리고 그 AI 줄에 오류(saveErr).
@@ -78,18 +80,19 @@ export function useLlm() {
     }
   }, [qc]);
 
-  // 로그인·설치가 성공으로 끝나면 그 AI의 상태를 다시 읽고, 로그인돼 있으면 바로 연결 시험을 돈다.
+  // 로그인·설치가 끝나면 그 AI의 상태를 다시 읽는다. 성공으로 끝났고 로그인돼 있으면 바로 연결 시험을 돈다(실패한 설치 뒤에는 돌지 않는다).
   const prevJobs = useRef<LlmJobs | undefined>(undefined);
   const testRef = useRef<((id: string) => Promise<void>) | null>(null);
   useEffect(() => {
     const next = jobsQ.data;
     if (!next) return;
     const done = finishedJobs(prevJobs.current, next);
+    const succeeded = finishedJobs(prevJobs.current, next, true);
     prevJobs.current = next;
     if (!done.length) return;
     void (async () => {
       await refresh();
-      for (const id of done) {
+      for (const id of succeeded) {
         const p = qc.getQueryData<Provider[]>(qk.providers)?.find((x) => x.id === id);
         if (p && phaseOf(p) === 'untested') await testRef.current?.(id);
       }
@@ -124,10 +127,10 @@ export function useLlm() {
     }
   }, [qc, setJobs]);
 
-  const cancelLogin = useCallback(async (id: string) => {
+  const cancel = useCallback(async (id: string, what: 'login' | 'install') => {
     setError(null);
     try {
-      await api.llmLoginCancel(id);
+      await (what === 'login' ? api.llmLoginCancel(id) : api.llmInstallCancel(id));
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -207,7 +210,9 @@ export function useLlm() {
     usable: usableBackends(providersQ.data ?? [], settingsQ.data),
     testing, refreshing, error, saveErr,
     clearError: () => setError(null),
-    refresh, flush, test, setModel, setEnabled, makeFirst, cancelLogin, sendCode, logout,
+    refresh, flush, test, setModel, setEnabled, makeFirst, sendCode, logout,
+    cancelLogin: (id: string) => cancel(id, 'login'),
+    cancelInstall: (id: string) => cancel(id, 'install'),
     login: (id: string) => start(id, 'login'),
     install: (id: string) => start(id, 'install'),
   };

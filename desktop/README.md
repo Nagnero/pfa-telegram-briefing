@@ -46,7 +46,7 @@ Python 위치를 바꾸려면 환경변수 `PFA_PYTHON`에 `python.exe` 경로�
 | `main.js` | 창 띄우기(최소 640×560), `pfa://app/`로 화면 빌드 결과만 보여 주기, 바깥 링크는 평소 브라우저로, 닫을 때 Python까지 정리. Electron 기본 메뉴는 없앤다(`Menu.setApplicationMenu(null)`) |
 | `shortcuts.js` | 메뉴 없이 남기는 창 단축키: 확대 `Ctrl+=`·축소 `Ctrl+-`·원래 크기 `Ctrl+0`. 복사·붙여넣기·전체 선택·실행 취소는 입력칸이 처리한다. `Ctrl+W`(확인 없이 종료)·`Ctrl+R`(쓰던 질문 지움)·`Alt`(영어 메뉴)는 없다. 개발용 다시 읽기(`Ctrl+R`·`F5`)·개발자 도구(`Ctrl+Shift+I`·`F12`)는 `PFA_DEV=1` 일 때만 |
 | `static-files.js` | `pfa://app/…` 주소를 `renderer/dist` 의 파일로 바꾸는 규칙(폴더 밖 차단, 파일 종류, CSP) |
-| `open-arg.js` | 실행 인자 `--open=telegram|channels|interests|brief|notify|ai` 를 화면 주소의 # 로 바꾸는 허용 목록(그 밖의 값은 무시). 켜져 있으면 두 번째 실행이 기존 창을 그 화면으로 보낸다 |
+| `open-arg.js` | 실행 인자 `--open=telegram|channels|briefing|interests|brief|notify|ai` 를 화면 주소의 # 로 바꾸는 허용 목록(그 밖의 값은 무시). 켜져 있으면 두 번째 실행이 기존 창을 그 화면으로 보낸다 |
 | `preload.js` | 화면이 쓸 수 있는 기능을 `window.pfa.api` 하나로 제한 |
 | `bridge-client.js` | Python 실행·요청 번호 붙이기·응답 짝짓기·시간 초과·프로세스 트리 종료 |
 | `renderer/` | 화면 소스. 아래 참고 |
@@ -84,9 +84,9 @@ src/
 - 스타일은 인라인 `style` 속성을 쓰지 않는다(CSP `style-src 'self'`).
 
 ## AI 연결
-PFA 가 부르는 claude·codex 는 PFA 전용 계정 폴더(`%LOCALAPPDATA%\PFA\ai\claude`, `…\ai\codex`, 시험에서는 `PFA_DATA_DIR\ai\…`)로 돈다.
-PC에 이미 로그인된 claude·codex 가 있어도 PFA 에서 따로 로그인하고, `~/.claude`·`~/.codex` 는 건드리지 않는다.
-로그인은 터미널 창 없이 공식 CLI가 기본 브라우저를 연다(claude 는 브라우저가 보여 준 코드를 화면의 `코드` 칸에 넣을 수도 있다). 로그인이 끝나면 연결 시험이 저절로 돈다. 설치는 PowerShell 창에서 돌고 성공하면 닫힌다. 로그아웃은 설정 > AI 연결. 자세한 계약은 `backend/API.md` 5절.
+PFA 가 부르는 claude·codex 는 이 PC 의 로그인을 그대로 쓴다(이미 로그인돼 있으면 PFA 에서 다시 로그인하지 않는다). PC 의 로그인을 푸는 로그아웃은 PFA 에 없다.
+요약·대화 호출은 로그인만 빌리고 사용자 맞춤(CLAUDE.md·플러그인·훅·MCP)은 읽지 않는다. 시험에서는 `PFA_DATA_DIR\ai\…` 의 전용 계정 폴더로 돌아 PC 의 실제 로그인을 건드리지 않는다(`PFA_AI_HOME` 으로 폴더를 주면 실제 실행에서도 따로 로그인한다).
+로그인은 터미널 창 없이 공식 CLI가 기본 브라우저를 연다(claude 는 브라우저가 보여 준 코드를 화면의 `코드` 칸에 넣을 수도 있다). 로그인이 끝나면 연결 시험이 저절로 돈다. 설치는 창을 띄우지 않고 그 AI 줄에서 돈다(진행 막대·설치 출력의 마지막 줄·걸린 시간·`취소`). 끝나면 설치 여부를 다시 확인한다. 로그아웃 단추는 전용 계정 폴더로 돌 때만 보인다. 자세한 계약은 `backend/API.md` 5절.
 대화의 `웹 검색` 스위치를 켠 질문 한 번만 CLI 의 웹 검색을 허용한다(Claude 는 `--safe-mode` + WebSearch 만, Codex 는 `web_search="live"` + 규칙·MCP·필요 없는 기능 끔, 그 밖의 도구·셸은 막음). 기본은 꺼짐이고 보낸 뒤 다시 꺼진다. 웹 질문에는 브리핑 본문·대화 기록을 넣지 않는다. 계약은 API.md 8절.
 
 ## 브리핑 알림(디스코드 웹훅)

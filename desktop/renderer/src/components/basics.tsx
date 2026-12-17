@@ -86,6 +86,19 @@ export function Skeleton({ rows = 2, label = '불러오는 중' }: { rows?: numb
   );
 }
 
+/** 진행 막대. max 를 알면 채워지는 막대, 모르면(0·없음) 좌우로 움직이는 막대. */
+export function ProgressBar({ value = 0, max = 0, label, id }: { value?: number; max?: number; label: string; id?: string }) {
+  const known = max > 0;
+  const now = Math.max(0, Math.min(max, value)); // 도는 중에 전체 수가 줄어도 max 를 넘지 않게
+  const pct = known ? Math.round((now / max) * 100) : 0;
+  return (
+    <span className={known ? 'pbar' : 'pbar ind'} id={id} role="progressbar" aria-label={label}
+      aria-valuemin={known ? 0 : undefined} aria-valuemax={known ? max : undefined} aria-valuenow={known ? now : undefined}>
+      <i style={known ? { width: `${pct}%` } : undefined} />
+    </span>
+  );
+}
+
 export function Switch({ checked, onChange, label, disabled }: {
   checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;
 }) {

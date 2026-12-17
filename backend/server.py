@@ -463,6 +463,8 @@ class Core:
     pipeline: pfa_schedule.Pipeline | None = None
     rules_task: asyncio.Task | None = None
     locked_out = False
+    task_checked = False   # 이번 실행에서 수집기 작업 등록을 확인했는가(ensure_collector_task)
+    task_check: asyncio.Task | None = None
     chat_tasks: set = set()
     estimate_task: asyncio.Task | None = None
     estimate: pfa_collect.EstimateProgress | None = None
@@ -516,15 +518,27 @@ def normalize_phone(raw: str) -> str:
 
 # ───────────────────────── LLM (AI 구독 연결, API.md 5절 v3) ─────────────────────────
 # 앱은 토큰·비밀번호를 다루지 않는다. 공식 CLI를 수정 없이 하위 프로세스로 부르고, 로그인도 그 CLI가 한다.
-# 다만 CLI의 계정 폴더는 PFA 전용이다(CLAUDE_CONFIG_DIR, CODEX_HOME → PFA_DATA_DIR/ai/…).
-# 그래서 PC에 이미 로그인된 claude·codex 가 있어도 PFA 에서는 따로 로그인해야 하고,
-# 사용자의 전역 로그인(~/.claude, ~/.codex)은 읽지도 고치지도 않는다.
+# 로그인은 이 PC 의 것을 그대로 쓴다(12-11, Orca 와 같은 방식): PC 에 이미 로그인된 claude·codex 가 있으면 PFA 에서 다시 로그인하지 않는다.
+# PFA 의 '로그인' 단추는 사용자가 터미널에서 `claude auth login` 을 한 것과 같고, PC 의 로그인을 푸는 '로그아웃'은 PFA 에 두지 않는다.
+# 요약·대화 호출은 로그인만 빌리고 사용자 맞춤(CLAUDE.md·플러그인·훅·MCP, Codex 설정 파일)은 읽지 않는다(cli_command 의 격리 옵션), 대화 기록도 남기지 않는다.
+# PFA 전용 계정 폴더(따로 로그인)는 PFA_AI_HOME 을 줬을 때와 시험에서만 쓴다: 시험은 PC 의 실제 로그인을 읽지도 바꾸지도 않는다.
 PROVIDERS = ("claude", "codex", "ollama")
 LLM_FILE = DATA_DIR / "llm.json"
 LLM_WORKDIR = DATA_DIR / "llm-work"  # CLI를 빈 폴더에서 실행해 프로젝트 파일을 읽지 않게 한다
-AI_HOME = DATA_DIR / "ai"
-CLAUDE_HOME = AI_HOME / "claude"  # Windows 에서는 로그인이 이 폴더의 .credentials.json 에 저장된다(Claude Code 문서)
-CODEX_HOME = AI_HOME / "codex"    # 로그인은 이 폴더의 auth.json (cli_auth_credentials_store = "file")
+
+
+def _own_ai_home() -> Path | None:
+    """PFA 전용 계정 폴더(없으면 None = PC 의 로그인을 쓴다). PFA_AI_HOME 이 있으면 그 폴더, 시험(PFA_TEST_RUN=1)이면 데이터 폴더 안."""
+    v = os.environ.get("PFA_AI_HOME")
+    if v:
+        return Path(v)
+    return DATA_DIR / "ai" if os.environ.get("PFA_TEST_RUN") == "1" else None
+
+
+AI_HOME = _own_ai_home()
+OWN_LOGIN = AI_HOME is not None       # False = PC 의 로그인을 그대로 쓴다
+CLAUDE_HOME = AI_HOME / "claude" if AI_HOME else None  # Windows 에서는 로그인이 이 폴더의 .credentials.json 에 저장된다(Claude Code 문서)
+CODEX_HOME = AI_HOME / "codex" if AI_HOME else None    # 로그인은 이 폴더의 auth.json (cli_auth_credentials_store = "file")
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\-]{0,79}")
 IS_WINDOWS = os.name == "nt"
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
@@ -563,8 +577,8 @@ LOGOUT_ARGS = {"claude": ["auth", "logout"], "codex": ["logout"]}
 # 하위 CLI에 넘기지 않는 변수
 #  - 에이전트 터미널(Orca, 상위 Claude Code·Codex 세션)이 주입한 것: CLAUDECODE, CLAUDE_CODE_*, CLAUDE_PID, ORCA_*,
 #    CODEX_THREAD_ID, CODEX_SANDBOX*, CODEX_CI 등. 남아 있으면 CLI가 자기를 하위 세션으로 여긴다.
-#  - 계정을 바꾸는 것: CLAUDE_CONFIG_DIR, CODEX_HOME(PFA 전용 폴더로 덮어씀),
-#    API 키·토큰 변수(사용자 환경에 있어도 PFA 계정으로 새지 않게).
+#  - 계정을 바꾸는 것: API 키·토큰 변수(사용자 환경에 있어도 구독 로그인 대신 종량제 키로 불리지 않게).
+#    CLAUDE_CONFIG_DIR·CODEX_HOME 은 사용자가 정해 둔 값을 그대로 둔다(전용 계정 폴더를 쓸 때만 그 폴더로 덮어쓴다).
 _AGENT_VARS = {"CLAUDECODE", "CLAUDE_PID", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
                "CLAUDE_EFFORT", "CODEX_THREAD_ID", "CODEX_CI"}
 _AGENT_PREFIXES = ("CLAUDE_CODE_", "ORCA_", "CODEX_SANDBOX")
@@ -573,7 +587,11 @@ CODEX_CONFIG = 'cli_auth_credentials_store = "file"\n'
 
 
 def ensure_ai_homes() -> None:
-    for d in (CLAUDE_HOME, CODEX_HOME, LLM_WORKDIR):
+    """빈 작업 폴더를 만든다. 전용 계정 폴더를 쓸 때만 그 폴더도 만든다(PC 의 ~/.claude·~/.codex 에는 아무것도 만들지 않는다)."""
+    LLM_WORKDIR.mkdir(parents=True, exist_ok=True)
+    if CLAUDE_HOME is None or CODEX_HOME is None:
+        return
+    for d in (CLAUDE_HOME, CODEX_HOME):
         d.mkdir(parents=True, exist_ok=True)
     cfg = CODEX_HOME / "config.toml"
     if not cfg.exists():
@@ -581,11 +599,12 @@ def ensure_ai_homes() -> None:
 
 
 def cli_env() -> dict[str, str]:
-    """PFA 가 부르는 claude·codex·ollama 의 환경. 계정 폴더는 늘 PFA 전용이다."""
+    """PFA 가 부르는 claude·codex·ollama 의 환경. 보통은 PC 의 로그인 그대로(사용자의 터미널과 같은 계정 폴더), 전용 계정 폴더를 쓸 때만 그 폴더."""
     env = {k: v for k, v in os.environ.items()
            if k not in _AGENT_VARS and not k.startswith(_AGENT_PREFIXES) and k not in _CREDENTIAL_VARS}
-    env["CLAUDE_CONFIG_DIR"] = str(CLAUDE_HOME)
-    env["CODEX_HOME"] = str(CODEX_HOME)
+    if CLAUDE_HOME is not None and CODEX_HOME is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(CLAUDE_HOME)
+        env["CODEX_HOME"] = str(CODEX_HOME)
     env["PYTHONIOENCODING"] = "utf-8"
     return env
 
@@ -875,11 +894,11 @@ def provider_status(pid: str) -> dict:
     if FAKE_LLM and pid == "claude":  # E2E 전용: 가짜 AI 는 Claude 자리에 로그인된 것으로 보인다(실제 CLI 는 부르지 않음)
         return {"id": pid, "name": info["name"], "subscription": info["subscription"], "installed": True, "version": "fake",
                 "logged_in": True, "account": {"email": None, "method": "가짜 AI(시험)"}, "login_expires_at": None,
-                "models": list(info["models"]), "custom_model_allowed": True, "status_error": None}
+                "models": list(info["models"]), "custom_model_allowed": True, "status_error": None, "pc_login": not OWN_LOGIN}
     st: dict[str, Any] = {"id": pid, "name": info["name"], "subscription": info["subscription"],
                           "installed": False, "version": None, "logged_in": False, "account": None,
                           "login_expires_at": None, "models": list(info["models"]), "custom_model_allowed": True,
-                          "status_error": None}
+                          "status_error": None, "pc_login": not OWN_LOGIN and pid in LOGIN_ARGS}
     if pid == "ollama":
         st["running"] = False
     exe = find_exe(pid)
@@ -989,10 +1008,18 @@ def model_for(pid: str, st: dict | None = None, settings: dict | None = None) ->
 LLM_TESTS_FILE = DATA_DIR / "llm_tests.json"
 
 
+def login_mode() -> str:
+    """연결 시험·호출 결과에 붙이는 로그인 갈래: pc(이 PC 의 로그인) | own(전용 계정 폴더). 갈래가 다른 결과는 지금 로그인의 결과가 아니다."""
+    return "own" if OWN_LOGIN else "pc"
+
+
 def load_llm_tests() -> dict[str, dict]:
+    """llm_tests.json 가운데 지금 로그인 갈래의 결과만. 갈래가 없는 결과(12-11 이전 판: 전용 로그인으로 낸 것)는 버린다:
+    남겨 두면 PC 에 로그인하지 않았는데도 '연결됨'으로 보이고, 설정 안내(get_setup_status 의 ai 단계)도 끝난 것으로 읽는다."""
     try:
         d = json.loads(LLM_TESTS_FILE.read_text(encoding="utf-8"))
-        return {k: v for k, v in d.items() if k in PROVIDERS and isinstance(v, dict)} if isinstance(d, dict) else {}
+        return ({k: v for k, v in d.items() if k in PROVIDERS and isinstance(v, dict) and v.get("login") == login_mode()}
+                if isinstance(d, dict) else {})
     except Exception:
         return {}
 
@@ -1003,7 +1030,7 @@ def note_llm_result(pid: str, model: str | None, r: dict | None) -> None:
         LLM.tests.pop(pid, None)
     else:
         LLM.tests[pid] = {"ok": bool(r.get("ok")), "seconds": r.get("seconds"), "error": None if r.get("ok") else r.get("error"),
-                          "model": model, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+                          "model": model, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "login": login_mode()}
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         tmp = LLM_TESTS_FILE.with_suffix(".tmp")
@@ -1044,7 +1071,7 @@ async def refresh_providers(force: bool) -> list[dict]:
 # 로그인: 공식 CLI를 창 없이 띄운다. CLI가 기본 브라우저로 인증 주소를 열고, 출력한 주소는 화면이 '브라우저 열기'로 다시 연다.
 #   claude auth login 은 터미널이 아니어도 표준입력에서 인증 코드를 받는다(브라우저가 코드를 보여 주는 경우) → 화면의 코드 칸.
 #   codex login 은 이 PC의 콜백(localhost)으로 끝난다.
-# 설치: 공식 설치 스크립트를 보이는 PowerShell 창에서 돌린다. 성공하면 창이 저절로 닫히고, 실패하면 사유를 남기고 열려 있다.
+# 설치: 공식 설치 스크립트를 창 없이 돌리고 출력을 받아 둔다(화면이 그 줄에 진행 막대와 마지막 줄을 보인다). 끝나면 종료 코드와 실행 파일로 판정한다.
 # 둘 다 10분(JOB_LIMIT) 안에 끝나지 않으면 멈춘다.
 JOB_LIMIT = 600
 _ESC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]")
@@ -1052,7 +1079,7 @@ _URL_RE = re.compile(r"https://[^\s\x07\x1b\"'<>]+")
 
 
 class Job:
-    """로그인·설치 한 번. state: running → done | failed | timeout | cancelled | closed(설치 창을 닫음)"""
+    """로그인·설치 한 번. state: running → done | failed | timeout | cancelled. 설치는 lines 의 마지막 줄을 화면에 보인다(line)."""
 
     def __init__(self, pid: str, kind: str, proc: subprocess.Popen):
         self.pid, self.kind, self.proc = pid, kind, proc
@@ -1076,6 +1103,7 @@ class Job:
     def public(self) -> dict:
         return {"kind": self.kind, "state": self.state, "url": self.url, "error": self.error, "hint": self.hint,
                 "code_input": self.kind == "login" and self.pid == "claude",
+                "line": (self.lines[-1][:200] if self.kind == "install" and self.lines and self.state == "running" else None),
                 "seconds": round(time.time() - self.started)}
 
 
@@ -1159,48 +1187,75 @@ def start_login(pid: str) -> Job:
     return job
 
 
-def install_script(pid: str, status_file: Path) -> str:
-    info = PROVIDER_INFO[pid]
-    name = info["name"]
-    exes = ", ".join(ps_quote(str(p)) for p in info["extra_paths"])
-    inner = base64.b64encode(info["install"]["command"].encode("utf-16-le")).decode()
-    # 설치 스크립트를 자식 PowerShell 에서 돌린다(스크립트 안의 exit 가 이 창의 확인 단계를 건너뛰지 않게).
-    return (f"$Host.UI.RawUI.WindowTitle = {ps_quote('PFA - ' + name + ' 설치')}\n"
-            f"powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand {inner}\n"
-            f"$found = @({exes}) | Where-Object {{ Test-Path $_ }}\n"
-            f"if (-not $found) {{ $found = Get-Command {pid} -ErrorAction SilentlyContinue }}\n"
-            f"if ($found) {{ Set-Content -Path {ps_quote(str(status_file))} -Value 'ok' -Encoding utf8; exit 0 }}\n"
-            f"Set-Content -Path {ps_quote(str(status_file))} -Value 'fail' -Encoding utf8\n"
-            "Write-Host ''\n"
-            f"Write-Host {ps_quote(name + ' 설치가 끝나지 않았습니다. 위 내용을 확인한 뒤 이 창을 닫으세요.')} -ForegroundColor Yellow\n"
-            "Read-Host | Out-Null\n")
+def install_command(pid: str) -> list[str]:
+    """공식 설치 명령을 창 없이 도는 PowerShell 로 감싼다. 진행 막대는 끈다(Windows PowerShell 에서 내려받기가 크게 느려진다).
+    -NonInteractive: 스크립트가 입력을 기다리면 보이지 않는 채로 멈추는 대신 실패로 끝난다.
+    오류·안내 줄도 보통 출력으로 합쳐 글자로 바꾼다(*>&1): 그대로 두면 파일로 받을 때 XML(CLIXML) 덩어리로 나온다.
+    종료 코드: 스크립트가 스스로 실패로 끝내거나(exit N) 멈추는 오류를 내면 0 이 아니고, 끝까지 돌면 0 이다(마지막 명령의 성공 여부에 따라 흔들리지 않게 exit 0 으로 못 박는다)."""
+    inner = ("$ProgressPreference = 'SilentlyContinue'; "
+             "try { & { " + PROVIDER_INFO[pid]["install"]["command"] + " } *>&1 | ForEach-Object { \"$_\" } } catch { \"$_\"; exit 1 }; exit 0")
+    encoded = base64.b64encode(inner.encode("utf-16-le")).decode()
+    return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded]
 
 
-def open_console(ps_script: str) -> subprocess.Popen:
-    """보이는 새 PowerShell 창에서 스크립트를 실행한다. 스크립트가 끝나면 창이 닫힌다."""
+def install_env() -> dict[str, str]:
+    """설치 명령의 환경. 설치는 이 PC 에 프로그램을 까는 일이라 PFA 전용 계정 폴더(CLAUDE_CONFIG_DIR·CODEX_HOME)를 넘기지 않는다:
+    넘기면 Codex 설치 스크립트가 프로그램 파일을 PFA 데이터 폴더 안($CODEX_HOME\\packages)에 깐다. 사용자가 원래 정해 둔 값이 있으면 그 값을 돌려놓는다
+    (사용자가 PowerShell 에서 직접 설치한 것과 같게). 에이전트 터미널 변수와 API 키는 cli_env 처럼 뺀다. PC 의 로그인을 쓸 때는 cli_env 와 같다."""
+    env = cli_env()
+    for k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        if k in os.environ:
+            env[k] = os.environ[k]
+        else:
+            env.pop(k, None)
+    return env
+
+
+def open_installer(pid: str, log_file: Path) -> subprocess.Popen:
+    """설치 명령을 창 없이 띄우고 출력을 log_file 에 받는다(화면이 마지막 줄을 보여 준다). PFA 를 닫으면 함께 끝난다(보이지 않는 채로 남지 않게)."""
     if not IS_WINDOWS:
         raise ApiError(400, "이 기능은 Windows에서만 쓸 수 있습니다. 공식 안내를 따라 설치해 주세요.")
-    encoded = base64.b64encode(ps_script.encode("utf-16-le")).decode()
-    # 어느 작업에도 넣지 않는다: 설치 중에 PFA 를 닫아도 설치 창은 끝까지 간다(winjob)
-    return winjob.popen_detached(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
-                                 creationflags=subprocess.CREATE_NEW_CONSOLE, env=cli_env(), cwd=str(Path.home()))
+    with open(log_file, "wb") as out:
+        return winjob.popen_own_job(install_command(pid), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                    env=install_env(), cwd=str(Path.home()), creationflags=NO_WINDOW)
 
 
-def _watch_install(job: Job, status_file: Path) -> None:
-    while job.state == "running":
+def _decode_console(raw: bytes) -> str:
+    """설치 출력 한 줄의 글자. PowerShell 은 Windows 콘솔 코드 페이지(한국어 Windows 는 CP949)로, 설치 프로그램은 대개 UTF-8 로 쓴다: UTF-8 이 아니면 콘솔 코드 페이지로 읽는다."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
         try:
-            mark = status_file.read_text(encoding="utf-8-sig").strip() if status_file.exists() else ""
-        except OSError:
-            mark = ""
-        if mark == "fail":
-            job.finish("failed", "설치 안 끝남")
-            return
+            return raw.decode("oem" if IS_WINDOWS else "utf-8", errors="replace")
+        except LookupError:
+            return raw.decode("utf-8", errors="replace")
+
+
+def install_lines(log_file: Path) -> list[str]:
+    """설치 출력의 마지막 줄들(제어 문자·빈 줄 제외). 한 줄을 덮어 쓰는 진행 표시(캐리지 리턴)도 줄로 나눈다."""
+    try:
+        raw = log_file.read_bytes()[-20000:]
+    except OSError:
+        return []
+    return [ln for ln in (clean_line(_decode_console(x).encode("utf-8")) for x in raw.replace(b"\r", b"\n").split(b"\n")) if ln][-60:]
+
+
+def install_error(lines: list[str]) -> str:
+    detail = lines[-1][:200] if lines else ""
+    return "설치 실패" + (f" ({detail})" if detail else "")
+
+
+def _watch_install(job: Job, log_file: Path) -> None:
+    """설치가 끝나면 판정한다: 설치 스크립트가 성공으로 끝났고(종료 코드 0) 실행 파일이 보일 때만 done.
+    스크립트가 실패로 끝났으면 실행 파일이 (받다 만 것이든 전부터 있던 것이든) 보여도 failed 다."""
+    while job.state == "running":
         rc = job.proc.poll()
-        if rc is not None or mark == "ok":
-            if find_exe(job.pid):
+        job.lines = install_lines(log_file)
+        if rc is not None:
+            if rc == 0 and find_exe(job.pid):
                 job.finish("done")
             else:
-                job.finish("closed", "설치 창 닫힘")
+                job.finish("failed", install_error(job.lines))
             return
         time.sleep(0.5)
 
@@ -1210,11 +1265,19 @@ def start_install(pid: str) -> Job:
     if old and old.state == "running":
         return old
     ensure_ai_homes()
-    status_file = LLM_WORKDIR / f"install-{pid}.txt"
-    status_file.unlink(missing_ok=True)
-    proc = open_console(install_script(pid, status_file))
+    for old_log in LLM_WORKDIR.glob(f"install-{pid}-*.log"):   # 아래에서 다른 이름으로 받았던 예전 출력
+        try:
+            old_log.unlink()
+        except OSError:
+            pass
+    log_file = LLM_WORKDIR / f"install-{pid}.log"
+    try:
+        log_file.unlink(missing_ok=True)
+    except OSError:   # 취소한 앞 설치가 아직 파일을 쥐고 있다: 다른 이름으로 받는다
+        log_file = LLM_WORKDIR / f"install-{pid}-{int(time.time())}.log"
+    proc = open_installer(pid, log_file)
     job = JOBS[(pid, "install")] = Job(pid, "install", proc)
-    threading.Thread(target=_watch_install, args=(job, status_file), daemon=True).start()
+    threading.Thread(target=_watch_install, args=(job, log_file), daemon=True).start()
     t = threading.Timer(JOB_LIMIT, _expire, args=(job,))
     t.daemon = True
     t.start()
@@ -1226,10 +1289,6 @@ def stop_jobs() -> None:
         if job.state == "running":
             job.finish("cancelled")
             kill_tree(job.proc)
-
-
-def ps_quote(s: str) -> str:
-    return "'" + s.replace("'", "''") + "'"
 
 
 # ───────────────────────── 브리핑·대화에 쓰는 AI ─────────────────────────
@@ -1331,11 +1390,57 @@ class CoreLock(pfa_lock.CoreLock):
 
 
 LOCKED_OUT = "PFA가 이미 켜져 있음"
+LOCK_WAIT_SECONDS = 20.0   # 창 없는 수집기가 비켜 주기를 기다리는 시간(보통 1초 안에 비킨다)
+
+
+async def take_core_lock() -> bool:
+    """코어 잠금을 잡는다. 창 없는 수집기(작업 스케줄러가 브리핑 시각에 띄운 것)가 쥐고 있으면 비켜 달라고 하고 잠깐 기다린다:
+    수집기는 하던 일을 멈추고 잠금을 풀며(core/pfa/collector.py), 그 시각 칸의 브리핑은 이 앱이 이어 만든다(Pipeline.tick).
+    다른 PFA 코어가 쥐고 있으면(수집기 표시가 없음) 기다리지 않는다."""
+    if CoreLock.acquire():
+        return True
+    running = pfa_lock.running_file(LOCK_FILE)
+    if not running.exists():
+        await asyncio.sleep(0.3)   # 수집기가 잠금을 막 잡고 표시를 쓰기 직전일 수 있다: 한 번만 다시 본다
+        if CoreLock.acquire():
+            return True
+        if not running.exists():
+            return False
+    stop = pfa_lock.stop_file(LOCK_FILE)
+    if not pfa_lock.mark(stop):
+        return False
+    log.info("수집기가 도는 중이라 비켜 달라고 했습니다")
+    try:
+        end = time.monotonic() + LOCK_WAIT_SECONDS
+        while time.monotonic() < end:
+            await asyncio.sleep(0.25)
+            if CoreLock.acquire():
+                return True
+        return False
+    finally:
+        pfa_lock.unmark(stop)
+
+
+async def ensure_collector_task() -> None:
+    """첫 설정을 끝낸 앱 틀이 열릴 때 한 번: 작업 스케줄러에 수집기 작업이 없으면 등록한다(처음 쓰는 사람·판을 올린 사람·제거 뒤 다시 설치).
+    있으면 건드리지 않는다. 등록하지 못해도 앱은 그대로 쓴다(설정 > 브리핑의 수집기 줄이 `등록 안 됨`)."""
+    if Core.task_checked:
+        return
+    Core.task_checked = True
+    st = store()
+
+    def go() -> None:
+        if not pfa_taskjob.default_registrar(DATA_DIR).exists(pfa_taskjob.DEFAULT_NAME):
+            log.info("수집기 작업: %s", pfa_taskjob.sync_collector_task(st, DATA_DIR))
+    try:
+        await asyncio.to_thread(go)
+    except Exception as e:
+        log.warning("수집기 작업 확인 실패: %s", e)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if not CoreLock.acquire():
+    if not await take_core_lock():
         log.error("다른 PFA 코어가 같은 데이터 폴더를 쓰고 있어 시작하지 않습니다: %s", DATA_DIR)
         Core.locked_out = True
         yield
@@ -1356,6 +1461,11 @@ async def lifespan(app: FastAPI):
     await pl.stop()
     for t in list(Core.chat_tasks):
         t.cancel()
+    if Core.task_check is not None and not Core.task_check.done():
+        try:   # 저장소를 닫기 전에 끝나기를 잠깐 기다린다(작업 스케줄러에 묻는 중)
+            await asyncio.wait_for(asyncio.shield(Core.task_check), timeout=5)
+        except BaseException:
+            pass
     for th in list(Notify.threads):  # 보내는 중인 알림은 잠깐만 기다린다(데몬 스레드라 앱 종료를 막지 않는다)
         await asyncio.to_thread(th.join, 2.0)
     await drop_client()
@@ -1367,6 +1477,7 @@ async def lifespan(app: FastAPI):
     if Core.store is not None:
         Core.store.close()
     Core.store = Core.pipeline = Core.rules_task = None
+    Core.task_checked, Core.task_check = False, None
     CoreLock.release()
 
 
@@ -1797,6 +1908,16 @@ async def api_llm_login_cancel(pid: str):
     return {"ok": True}
 
 
+@app.delete("/api/llm/{pid}/install")
+async def api_llm_install_cancel(pid: str):
+    provider_or_404(pid)
+    job = JOBS.get((pid, "install"))
+    if job and job.state == "running":
+        job.finish("cancelled")
+        await asyncio.to_thread(kill_tree, job.proc)
+    return {"ok": True}
+
+
 @app.get("/api/llm/jobs")
 async def api_llm_jobs():
     out: dict[str, dict] = {}
@@ -1810,6 +1931,8 @@ async def api_llm_logout(pid: str):
     provider_or_404(pid)
     if pid not in LOGOUT_ARGS:
         raise ApiError(400, "Ollama는 로그인이 필요 없습니다.")
+    if not OWN_LOGIN:  # PC 의 로그인을 빌려 쓰는 중: 여기서 풀면 사용자의 터미널·다른 앱까지 로그아웃된다
+        raise ApiError(400, "PC 로그인은 PFA 에서 풀지 않음")
     exe = find_exe(pid)
     if not exe:
         raise ApiError(400, "설치 안 됨")
@@ -1891,6 +2014,8 @@ async def api_app_open():
     st = store()
     st.put("onboarded", True)
     pipeline().tick()
+    if not Core.task_checked:       # PFA 가 꺼져 있을 때 브리핑을 만들 수집기 작업(없을 때만 등록). 화면은 기다리지 않는다
+        Core.task_check = asyncio.create_task(ensure_collector_task())
     return {"ok": True}
 
 
@@ -2129,8 +2254,9 @@ async def api_brief_settings_save(request: Request):
     st = store()
     before = pfa_settings.read_brief_settings(st)
     pfa_settings.save_brief_settings(st, data)
-    if pfa_settings.read_brief_settings(st)["time"] != before["time"] and pfa_schedule.read_summarizer(st) == "mcp":
-        # 요약 담당이 mcp 인 동안 브리핑 시각이 바뀌면 수집기 작업을 새 시각으로 다시 등록한다. 실패하면 시각·휴장일 설정을 되돌린다
+    if pfa_settings.read_brief_settings(st)["time"] != before["time"]:
+        # 브리핑 시각이 바뀌면 수집기 작업을 새 시각으로 다시 등록한다. 요약 담당이 mcp 일 때 실패하면 시각·휴장일 설정을 되돌린다
+        # (app 이면 설정은 그대로이고 수집기 줄이 `등록 안 됨`을 보인다: taskjob.sync_collector_task)
         await sync_collector(st, {"brief_time": before["time"], "skip_closed": before["skip_closed"]}, "작업 등록 실패")
     return {"ok": True}
 
@@ -2150,8 +2276,8 @@ async def api_summarizer_save(request: Request):
     stored = st.get(pfa_schedule.SUMMARIZER_KEY)      # 저장된 원래 값(키가 없었으면 None: 실패 뒤에도 키가 없는 상태로 돌아가게)
     now = pfa_settings.save_summarizer(st, data)
     if now != before:
-        # mcp 면 브리핑 시각에 수집기 작업을 등록하고, app 이면 지운다. 실패하면 요약 담당을 되돌린다
-        await sync_collector(st, {pfa_schedule.SUMMARIZER_KEY: stored}, "작업 등록 실패" if now == "mcp" else "작업 삭제 실패")
+        # 어느 값이든 브리핑 시각에 수집기 작업을 등록한다(없으면 만들고 있으면 덮어쓴다). mcp 로 바꾸다 실패하면 요약 담당을 되돌린다
+        await sync_collector(st, {pfa_schedule.SUMMARIZER_KEY: stored}, "작업 등록 실패")
     return {"ok": True}
 
 
@@ -2172,6 +2298,7 @@ async def api_collector():
 
 
 # 9-2. Claude 연결: .mcpb(Claude Desktop 이 열면 설치 창) + 예약 작업 전용 폴더. 만드는 일은 core/pfa/mcpserver/connect.py
+CONNECT_LOCK = threading.Lock()     # '연결'과 '예약 작업 폴더' 바꾸기가 같은 폴더를 동시에 만지지 않게
 CONNECT_LAST_KEY = "connect_last"   # 저장소 설정: {"opened": bool} — 마지막 '연결'에서 .mcpb 를 열었는가(열지 못하면 false)
 
 
@@ -2191,11 +2318,24 @@ def open_with_system(path: Path) -> None:
     os.startfile(str(path))  # type: ignore[attr-defined]  # Windows 전용
 
 
-def connect_paths() -> tuple[Path, Path]:
-    """(.mcpb 파일, 전용 폴더). 시험에서는 전용 폴더를 PFA_TASK_FOLDER 로 돌려놓지 않았으면 실제 %LOCALAPPDATA%\\PFA-claude 를 만지지 않게 거절한다."""
-    if _is_test_run() and not os.environ.get(pfa_connect.TASK_FOLDER_ENV):
-        raise ApiError(500, "시험 중에는 PFA_TASK_FOLDER 가 필요합니다")
-    return DATA_DIR / "connect" / "pfa.mcpb", pfa_connect.default_task_folder()
+def mcpb_path() -> Path:
+    return DATA_DIR / "connect" / "pfa.mcpb"
+
+
+def task_folder(st: Store) -> Path | None:
+    """사용자가 고른 예약 작업 폴더(없으면 아직 고르지 않음). 폴더 자리는 PFA 가 정하지 않는다."""
+    v = st.get(pfa_connect.TASK_FOLDER_KEY, None)
+    return Path(v) if isinstance(v, str) and v else None
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    """같은 폴더를 가리키나(대소문자·구분자·연결을 풀어 비교). 풀지 못하면 글자로 비교한다."""
+    def norm(p: Path) -> str:
+        try:
+            return os.path.normcase(str(p.resolve()))
+        except OSError:
+            return os.path.normcase(os.path.abspath(str(p)))
+    return norm(a) == norm(b)
 
 
 def _mtime_iso(p: Path) -> str | None:
@@ -2206,12 +2346,15 @@ def _mtime_iso(p: Path) -> str | None:
 
 
 def connect_state(st: Store) -> dict:
-    mcpb, folder = connect_paths()
+    mcpb = mcpb_path()
     made = _mtime_iso(mcpb)
     last = st.get(CONNECT_LAST_KEY, None)
-    fmade = _mtime_iso(folder / ".mcp.json")
+    folder = task_folder(st)
+    # state: 고른 폴더가 지금 어떤가(ok | missing_folder | missing_files | foreign, 고르지 않았으면 null). ok 가 아니면 화면이 그 줄에 상태값을 보인다
     return {"mcpb": {"made_at": made, "opened": (last.get("opened") if isinstance(last, dict) and made else None)},
-            "folder": {"path": str(folder) if fmade else None, "made_at": fmade}}
+            "folder": {"path": str(folder) if folder else None,
+                       "made_at": _mtime_iso(folder / ".mcp.json") if folder else None,
+                       "state": pfa_connect.task_folder_state(folder) if folder else None}}
 
 
 @app.get("/api/connect")
@@ -2221,13 +2364,23 @@ async def api_connect():
 
 @app.post("/api/connect")
 async def api_connect_make():
-    """연결 파일(.mcpb)과 예약 작업 전용 폴더를 만들고 .mcpb 를 연다. 열지 못하면 오류가 아니라 opened=false 로 돌려준다."""
+    """연결 파일(.mcpb)을 만들어 연다. 열지 못하면 오류가 아니라 opened=false 로 돌려준다.
+    예약 작업 폴더는 여기서 만들지 않는다(사용자가 고른다). 이미 고른 폴더가 있으면 그 폴더의 연결 파일만 지금 설치 위치에 맞춰 다시 쓴다:
+    PFA 가 만든 파일(또는 빠진 파일)만 쓰고, 사용자가 그 폴더에 넣은 다른 Claude 설정은 덮어쓰지 않는다(그때는 폴더 상태가 foreign 으로 남는다)."""
     st = store()
-    mcpb, folder = connect_paths()
+    mcpb = mcpb_path()
 
     def work() -> bool:
+        with CONNECT_LOCK:
+            return make_and_open(task_folder(st))
+
+    def make_and_open(folder: Path | None) -> bool:
+        if folder is not None and pfa_connect.task_folder_state(folder) in ("ok", "missing_files"):
+            try:
+                pfa_connect.write_task_folder(folder, data_dir=DATA_DIR)
+            except (pfa_connect.ConnectError, OSError):
+                log.warning("예약 작업 폴더의 연결 파일을 다시 쓰지 못함", exc_info=True)   # 연결 파일(.mcpb)은 그대로 만든다
         try:
-            pfa_connect.write_task_folder(folder, data_dir=DATA_DIR)
             pfa_connect.write_mcpb(mcpb, data_dir=DATA_DIR)
         except pfa_connect.ConnectError as e:
             raise ApiError(400, str(e))
@@ -2241,10 +2394,45 @@ async def api_connect_make():
     return await asyncio.to_thread(connect_state, st)
 
 
+@app.post("/api/connect/folder")
+async def api_connect_folder_set(request: Request):
+    """사용자가 고른 폴더를 예약 작업 폴더로 정한다: 그 폴더에 연결 파일 두 개를 쓰고 경로를 저장한다.
+    PFA 가 만들지 않은 Claude 설정이 이미 있는 폴더, 데이터 폴더와 겹치는 폴더는 거절한다(400). 이미 고른 폴더를 다시 골라도 같은 규칙이다(덮어쓰지 않는다).
+    다른 폴더로 바꾸면 앞 폴더에서 PFA 가 만든 연결 파일 두 개를 지운다(앞 폴더가 PFA 에 닿은 채로 남지 않게. 다른 파일은 그대로 둔다)."""
+    data = await read_json(request)
+    raw = str(data.get("path") or "").strip()
+    if not raw or len(raw) > 1000:
+        raise ApiError(400, "폴더 경로 없음")
+    folder = Path(raw)
+    if not folder.is_absolute():
+        raise ApiError(400, "폴더 경로 오류")
+    st = store()
+
+    def work() -> None:
+        with CONNECT_LOCK:   # '연결'이 앞 폴더에 파일을 다시 쓰는 것과 겹치지 않게, 쓰기·저장·앞 폴더 정리를 한 번에
+            cur = task_folder(st)
+            write_folder()
+            st.put(pfa_connect.TASK_FOLDER_KEY, str(folder))
+            if cur is not None and not _same_folder(cur, folder):
+                pfa_connect.remove_task_folder(cur)
+
+    def write_folder() -> None:
+        if not folder.is_dir():
+            raise ApiError(400, "없는 폴더")
+        try:
+            pfa_connect.write_task_folder(folder, data_dir=DATA_DIR)
+        except pfa_connect.ConnectError as e:
+            raise ApiError(400, str(e))
+        except OSError:
+            raise ApiError(400, "폴더에 쓰지 못함")
+    await asyncio.to_thread(work)
+    return await asyncio.to_thread(connect_state, st)
+
+
 @app.post("/api/connect/folder/open")
 async def api_connect_folder_open():
-    _, folder = connect_paths()
-    if not (folder / ".mcp.json").is_file():
+    folder = task_folder(store())
+    if folder is None or not folder.is_dir():
         raise ApiError(409, "폴더 없음")
     try:
         await asyncio.to_thread(open_with_system, folder)

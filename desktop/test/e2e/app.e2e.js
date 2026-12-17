@@ -247,7 +247,7 @@ async function main() {
     check('ai.direct.rows-claude-codex', rows.length === 2 && ['claude', 'codex'].every((id) => rows.some((r) => r.id === id)), rows);
     check('ai.direct.ollama-hidden', !rows.some((r) => r.id === 'ollama') && !/Ollama|로컬 모델/.test(await win.innerText('.ob-main')));
     check('ai.direct.no-error', (await win.locator('.ob-main [role="alert"]').count()) === 0);
-    // PFA 전용 계정 폴더: 이 PC의 전역 claude·codex 로그인(codex 는 로그인돼 있다)과 상관없이 처음에는 둘 다 연결 안 됨
+    // 시험은 전용 계정 폴더(PFA_TEST_RUN=1. 실제 실행은 PC 의 로그인을 그대로 쓴다): 이 PC의 전역 claude·codex 로그인(codex 는 로그인돼 있다)과 상관없이 처음에는 둘 다 연결 안 됨
     check('ai.direct.isolated-not-connected', rows.every((r) => r.phase === 'signin' && r.status === '연결 안 됨'), rows.map((r) => `${r.id}:${r.phase}:${r.status}`));
     const homes = ['claude', 'codex'].map((d) => path.join(DATA, 'ai', d));
     check('ai.direct.pfa-account-dirs', homes.every((d) => fs.existsSync(d)) && !fs.existsSync(path.join(homes[0], '.credentials.json')) && !fs.existsSync(path.join(homes[1], 'auth.json')),
@@ -309,6 +309,20 @@ async function main() {
     check('interests.direct.tags-entered', JSON.stringify(await tagsOf('int-')) === JSON.stringify({ ...want3, macro: [] }), await tagsOf('int-'));
     check('interests.direct.single-primary', (await win.locator('#int-skip').count()) === 0 && await win.isVisible('#int-save') && (await win.innerText('#int-save')) === '시작');
     await shot(win, 'interests-1280-light');
+    // 창이 낮아 내용이 넘칠 때: 끝까지 내리면 마지막 칸(매크로 직접 추가)이 아래 줄(시작 단추)에 가려지지 않는다
+    await setSize(app, 1280, 620);
+    const foot = await win.evaluate(() => {
+      const m = document.querySelector('.ob-main');
+      m.scrollTop = m.scrollHeight;
+      const form = document.querySelector('#interests-form').getBoundingClientRect();
+      const last = document.querySelector('#int-macro').getBoundingClientRect();
+      const f = document.querySelector('.ob-foot').getBoundingClientRect();
+      return { scrollable: m.scrollHeight > m.clientHeight + 40, formBottom: Math.round(form.bottom), lastBottom: Math.round(last.bottom), footTop: Math.round(f.top), footBottom: Math.round(f.bottom), winH: window.innerHeight };
+    });
+    check('interests.bottom-field-clear-of-footer', foot.scrollable && foot.lastBottom <= foot.footTop - 12 && foot.formBottom <= foot.footTop - 12 && foot.footBottom <= foot.winH + 1, foot);
+    await shot(win, 'interests-bottom-1280x620-light');
+    await win.evaluate(() => { document.querySelector('.ob-main').scrollTop = 0; });
+    await setSize(app, 1280, 800);
     await win.click('#int-save');
     // 로그인하지 않았으므로 끝내도 앱으로 들어가지 못하고 서버 상태대로 QR 화면으로 돌아온다
     await waitScreen(win, 'qr');

@@ -33,8 +33,8 @@ function isolatedEnv(dataDir) {
     PFA_NO_BROWSER: '1',
     ...(PACKAGED_EXE ? {} : { PFA_PYTHON: PYTHON }),
     // 작업 스케줄러: 가짜 등록기(데이터 폴더의 fake-taskjob.json). 실제 이름 PFA-collector 를 등록·삭제하지 않는다
-    // Claude 연결의 예약 작업 전용 폴더: 실제 %LOCALAPPDATA%\PFA-claude 를 만들지 않게 임시 폴더로 돌린다(코어는 시험 중 이 값이 없으면 거절한다)
-    PFA_TASK_FOLDER: path.join(os.tmpdir(), `pfa-e2e-taskfolder-${path.basename(dataDir)}`),
+    // 예약 작업 폴더: 폴더 고르기 창을 띄우지 않고 이 경로를 고른 것으로 한다(main.js 의 pfa:pick-folder, PFA_TEST_RUN=1 일 때만). 시험이 폴더를 만들어 둔다.
+    PFA_E2E_PICK_FOLDER: path.join(os.tmpdir(), `pfa-e2e-taskfolder-${path.basename(dataDir)}`),
     PFA_TASKJOB: 'fake',
     PFA_TEST_RUN: '1',
   };

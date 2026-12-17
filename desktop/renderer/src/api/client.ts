@@ -28,7 +28,11 @@ export const MSG_NETWORK = 'PFA 프로그램에 연결할 수 없습니다. 검�
 
 type Method = 'GET' | 'POST' | 'DELETE';
 interface BridgeReply { status: number; data: unknown }
-interface Bridge { api(method: string, path: string, body: unknown): Promise<BridgeReply> }
+interface Bridge {
+  api(method: string, path: string, body: unknown): Promise<BridgeReply>;
+  /** 폴더 고르기 창. 고른 경로, 취소면 null. 데스크톱 앱에만 있다. */
+  pickFolder?(): Promise<string | null>;
+}
 declare global {
   interface Window { pfa?: Bridge }
 }
@@ -107,6 +111,7 @@ export const api = {
 
   providers: (refresh = false) => request<Provider[]>('GET', `/api/llm/providers${refresh ? '?refresh=1' : ''}`),
   llmInstall: (id: string) => request<Ok & { job: LlmJob }>('POST', `/api/llm/${id}/install`),
+  llmInstallCancel: (id: string) => request<Ok>('DELETE', `/api/llm/${id}/install`),
   llmLogin: (id: string) => request<Ok & { job: LlmJob }>('POST', `/api/llm/${id}/login`),
   llmLoginCode: (id: string, code: string) => request<Ok>('POST', `/api/llm/${id}/login/code`, { code }),
   llmLoginCancel: (id: string) => request<Ok>('DELETE', `/api/llm/${id}/login`),
@@ -140,6 +145,7 @@ export const api = {
   saveSummarizer: (value: Summarizer) => request<Ok>('POST', '/api/settings/summarizer', { value }),
   connect: () => request<ConnectState>('GET', '/api/connect'),
   connectMake: () => request<ConnectState>('POST', '/api/connect'),
+  connectFolderSet: (path: string) => request<ConnectState>('POST', '/api/connect/folder', { path }),
   connectFolderOpen: () => request<Ok>('POST', '/api/connect/folder/open'),
   collector: () => request<CollectorState>('GET', '/api/settings/collector'),
   diagnostics: () => request<Diagnostics>('GET', '/api/diagnostics'),

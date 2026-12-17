@@ -29,7 +29,7 @@ PFA 는 사용자의 `~/.claude` 나 Claude Desktop 설정을 스스로 건드�
 
 ```
 python -m pfa.mcpserver.connect print [--restricted] [--data-dir 폴더]   # 설정 JSON + Claude Code 등록 한 줄
-python -m pfa.mcpserver.connect task-folder [--out 폴더]                  # 예약 작업 전용 폴더(아래)
+python -m pfa.mcpserver.connect task-folder --out 폴더 [--overwrite]      # 고른 폴더를 예약 작업 폴더로(아래). --out 은 꼭 준다(기본 자리가 없다)
 python -m pfa.mcpserver.connect mcpb --out pfa.mcpb                      # Claude Desktop 설치 묶음
 ```
 
@@ -54,15 +54,15 @@ claude mcp add-json -s user pfa "{\"type\":\"stdio\",\"command\":\"…python.exe
 
 등록한 뒤 Claude 에 "PFA 설정해 줘"라고 한다(또는 prompt `pfa_setup`). Claude 가 `get_setup_status` 를 부르고 `next` 를 차례로 진행한다: PFA 창에서 사용자가 할 일(텔레그램 API 키 발급·로그인, 첫 채널 선택, 첫 수집·검토)은 `open_settings` 로 창을 띄워 맡기고, 나머지(채널 켜고 끄기, 관심 종목, 브리핑 시각, 요약 담당, 예약 작업 지시문)는 대화로 한다.
 
-## 예약 작업 전용 폴더(제한 모드)
+## 예약 작업 폴더(제한 모드)
 
-Claude Desktop 예약 작업에는 작업별 도구 허용 목록이 없다. 예약 작업 전용 빈 폴더를 만들어 **그 폴더에서만** PFA 서버를 `--restricted` 로 등록하고, 셸·웹·파일 쓰기를 거부 규칙으로 막는다.
+Claude Desktop 예약 작업에는 작업별 도구 허용 목록이 없다. 사용자가 고른 폴더를 예약 작업 폴더로 삼아 **그 폴더에서만** PFA 서버를 `--restricted` 로 등록하고, 셸·웹·파일 쓰기를 거부 규칙으로 막는다.
 
-폴더는 `python -m pfa.mcpserver.connect task-folder`(코드: `connect.write_task_folder`)가 만든다. 기본 위치는 데이터 폴더 **밖**의 `%LOCALAPPDATA%\PFA-claude`(환경변수 `PFA_TASK_FOLDER` 로 바꿈). 이미 있으면 두 파일을 맞춰 덮어쓰고 다른 파일은 건드리지 않는다. 데이터 폴더 안이거나 데이터 폴더를 품은 곳은 거절한다.
+폴더 자리는 PFA 가 정하지 않는다. 사용자가 앱(설정 > 브리핑 > `예약 작업 폴더`의 `선택`)에서 고르고, 고른 경로는 저장소 설정 `task_folder` 에 남는다(`get_setup_status` 의 `task_folder` 단계와 `scheduled_task.folder` 가 이 값을 본다). 명령줄은 `python -m pfa.mcpserver.connect task-folder --out <폴더>`(코드: `connect.write_task_folder`). 그 폴더에 아래 두 파일만 쓰고 다른 파일은 건드리지 않는다. 두 파일 가운데 PFA 가 만들지 않은 것이 이미 있으면 거절한다(남의 Claude 설정에 거부 규칙을 덮어쓰지 않는다). 데이터 폴더 안이거나 데이터 폴더를 품은 곳도 거절한다.
 
-`<전용 폴더>\.mcp.json` = `--restricted` 서버 하나(`"type": "stdio"` + `server_entry(restricted=True)`).
+`<고른 폴더>\.mcp.json` = `--restricted` 서버 하나(`"type": "stdio"` + `server_entry(restricted=True)`).
 
-`<전용 폴더>\.claude\settings.json`:
+`<고른 폴더>\.claude\settings.json`:
 
 ```json
 {
@@ -108,17 +108,17 @@ Claude Desktop 예약 작업에는 작업별 도구 허용 목록이 없다. 예
 | `set_channels` | `enable?[]`, `disable?[]`(채널 **이름**, 저장소가 아는 채널만) | `turned_on`, `turned_off`, `enabled`, `change_id` | 아니오 | 빠짐 |
 | `unmute` | `names?[]`(없으면 모두) | `unmuted`, `change_id` | 아니오 | 빠짐 |
 | `undo_change` | `change_id?`(없으면 최근 변경 목록만) | `undone`, `not_restored`, `recent_changes` | 아니오 | 빠짐 |
-| `open_settings` | `screen`(telegram·channels·interests·brief·notify·ai) | `launched` | 아니오 | 빠짐 |
-| `set_summarizer` | `value`(app·mcp) | `changed`, `summarizer`, `before`, `collector_task`(registered·removed·none), `collector{registered,time}`, `brief_time`, `change_id` | 아니오 | 빠짐 |
-| `get_setup_status` | – | `state`(ok·no_store·old_schema), `steps[{key,title,done(true·false·"unknown"),who,how,detail?,applies?}]`, `next`, `ready`, `first_setup_done`, `scheduled_task{needed,time_kst,time_local,folder,folder_ready,must_be_local,instructions}` | 예 | 빠짐 |
+| `open_settings` | `screen`(telegram·channels·briefing·interests·brief·notify·ai. briefing 은 브리핑 화면: 첫 수집과 채널 확인이 여기에 뜬다) | `launched` | 아니오 | 빠짐 |
+| `set_summarizer` | `value`(app·mcp) | `changed`, `summarizer`, `before`, `collector_task`(registered·failed), `collector{registered,time}`, `brief_time`, `change_id` | 아니오 | 빠짐 |
+| `get_setup_status` | – | `state`(ok·no_store·old_schema), `steps[{key,title,done(true·false·"unknown"),who,how,detail?,applies?}]`, `next`, `ready`, `first_setup_done`, `scheduled_task{needed,time_kst,time_local,folder,folder_ready,folder_state(ok·missing_folder·missing_files·foreign·null),folder_how,must_be_local,instructions}` | 예 | 빠짐 |
 
 ### `get_setup_status` 와 `set_summarizer`
 
 `get_setup_status` 는 저장소가 없어도, 스키마가 옛 판이어도, 첫 설정 전이어도 오류 없이 답한다. 저장소는 읽기 전용으로만 열고 **데이터 폴더가 없으면 폴더도 호출 기록도 만들지 않는다**(스토어 판 Claude Desktop 이 띄운 프로그램이 AppData 에 새 폴더를 만들면 실제 위치가 아니라 Claude 전용 위치에 생긴다). 키·세션은 읽지 않고 로그인은 저장소에 남은 상태 기록(`tg_login`)과 세션 파일의 '있음'만 본다.
 
-단계 순서: `store`(저장소) → `telegram`(API 키·로그인) → `channels_known`(채널 목록: 앱이 구독 목록을 받아 보여 주고 사용자가 한 번 저장해야 저장소가 안다) → `channels_selected` → `interests` → `first_collect`(첫 수집·검토, 창에서만) → `briefing_settings`(요약 담당을 정해야 끝남) → `first_briefing` → `collector_task`(요약 담당이 mcp 일 때만) → `claude_scheduled_task`(서버가 알 수 없어 항상 `"unknown"` + 간접 신호 `detail`). `who` 는 `user_in_pfa_window`·`claude`·`automatic`. `next` 는 처음 `done` 이 false 인 단계(없으면 `unknown` 인 단계에 `confirm_with_user`). `ready` 는 false 인 단계가 없을 때 true. `first_setup_done` 은 수집기의 `_first_setup_done` 과 같은 조건이다.
+단계 순서: `store`(저장소) → `telegram`(API 키·로그인) → `channels_known`(채널 목록: 앱이 구독 목록을 받아 보여 주고 사용자가 한 번 저장해야 저장소가 안다) → `channels_selected` → `interests` → `first_collect`(첫 수집·검토, 창의 브리핑 화면에서만: `open_settings(screen='briefing')`) → `briefing_settings`(요약 담당을 정해야 끝남) → `ai`(요약 담당이 app 일 때만: 앱이 남긴 연결 시험 결과 `llm_tests.json` 에 성공한 AI 가 있어야 끝남. 서버는 claude·codex 를 부르지 않는다) → `first_briefing` → `collector_task`(요약 담당이 mcp 일 때만) → `task_folder`(mcp 일 때만: 사용자가 PFA 창에서 고른 예약 작업 폴더가 온전해야 끝남. 없어졌거나 연결 파일이 빠졌거나 다른 Claude 설정이 들어 있으면 `how` 가 그 사정을 말한다) → `claude_scheduled_task`(서버가 알 수 없어 항상 `"unknown"` + 간접 신호 `detail`). `who` 는 `user_in_pfa_window`·`claude`·`automatic`. `next` 는 처음 `done` 이 false 인 단계(없으면 `unknown` 인 단계에 `confirm_with_user`). `ready` 는 false 인 단계가 없을 때 true. `first_setup_done` 은 수집기의 `_first_setup_done` 과 같은 조건이다.
 
-`set_summarizer` 는 앱 설정의 '요약 담당'과 같은 저장(`settings.save_summarizer`)과 같은 작업 스케줄러 맞추기(`taskjob.sync_collector_task`)를 한다. 같은 값이어도 작업은 다시 맞춘다. 작업 등록이 실패하면 값을 되돌리고 오류. 바뀌었으면 변경 기록(`kind: summarizer`)에 남고 `undo_change` 로 되돌린다(그 뒤 다른 곳에서 바뀌었으면 건드리지 않고 `not_restored`).
+`set_summarizer` 는 앱 설정의 '요약 담당'과 같은 저장(`settings.save_summarizer`)과 같은 작업 스케줄러 맞추기(`taskjob.sync_collector_task`)를 한다. 어느 값이든 수집기를 브리핑 시각에 등록한다(`app` 이면 수집기가 이 PC 의 AI 로 요약까지, `mcp` 면 요약 없는 브리핑). 같은 값이어도 작업은 다시 맞춘다. `mcp` 로 바꾸다 작업 등록이 실패하면 값을 되돌리고 오류, `app` 이면 값은 저장하고 `collector_task: failed`. 바뀌었으면 변경 기록(`kind: summarizer`)에 남고 `undo_change` 로 되돌린다(그 뒤 다른 곳에서 바뀌었으면 건드리지 않고 `not_restored`).
 
 ### 미리 쓴 지시문(prompt)
 

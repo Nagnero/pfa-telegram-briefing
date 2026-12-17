@@ -170,7 +170,7 @@ function BriefSection({ ints }: { ints: InterestsSave }) {
     },
   }, (a, b) => ({ ...a, ...b }));
   const sumPick = useSummarizer(); // 요약 담당: 첫 설정의 AI 연결과 같은 줄·같은 저장
-  const cq = useQuery({ queryKey: qk.collector, queryFn: api.collector, enabled: sumPick.value === 'mcp' });
+  const cq = useQuery({ queryKey: qk.collector, queryFn: api.collector }); // 요약 담당이 무엇이든 수집기가 브리핑 시각에 돈다(앱이 꺼져 있을 때)
   const cur = local.time ?? q.data?.time ?? '';
   const skip = local.skip_closed ?? q.data?.skip_closed ?? true;
   // 고르는 즉시 저장한다(화면은 바로 바뀌고, 실패하면 저장된 값으로 돌아가며 그 줄에 오류)
@@ -220,12 +220,10 @@ function BriefSection({ ints }: { ints: InterestsSave }) {
         </div>
       </div>
       <SummarizerRow pick={sumPick} />
-      {sumPick.value === 'mcp' && (
-        <div className="srow">
-          <div className="l"><b>수집기</b></div>
-          <div className="c"><span className="num" id="collector-state">{cq.data ? collectorText(cq.data) : ''}</span></div>
-        </div>
-      )}
+      <div className="srow">
+        <div className="l"><b>수집기</b></div>
+        <div className="c"><span className="num" id="collector-state">{cq.data ? collectorText(cq.data) : ''}</span></div>
+      </div>
       {sumPick.value === 'mcp' && <ConnectRows />}
     </section>
   );

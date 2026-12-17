@@ -1,5 +1,5 @@
-// S2-앱: Claude 연결 두 줄(설정 > 브리핑, 첫 설정의 AI 연결). 요약 담당이 Claude 예약 작업일 때만 보인다.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+// Claude 연결 두 줄(설정 > 브리핑, 첫 설정의 AI 연결). 요약 담당이 Claude 예약 작업일 때만 보인다. 예약 작업 폴더는 사용자가 고른다.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { AppState, ConnectState } from './api/types';
 import { AiStep } from './onboarding/AiStep';
@@ -9,7 +9,7 @@ import { mockBridge, renderWithQuery, STATE0 } from './test-utils';
 
 const READY: AppState = { ...STATE0, has_keys: true, logged_in: true, me: { name: '홍길동', username: null }, channels_selected: 3, collect: 'done', onboarded: true };
 const NONE: ConnectState = { mcpb: { made_at: null, opened: null }, folder: { path: null, made_at: null } };
-const MADE: ConnectState = { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: true }, folder: { path: 'C:\\Users\\x\\AppData\\Local\\PFA-claude', made_at: '2026-12-10T00:30:00+00:00' } };
+const MADE: ConnectState = { mcpb: { made_at: '2026-12-10T00:30:00+00:00', opened: true }, folder: { path: 'D:\\claude-tasks\\pfa', made_at: '2026-12-10T00:30:00+00:00' } };
 const SUM = (v: string) => ({ 'GET /api/settings/summarizer': { value: v, options: ['app', 'mcp'] } });
 const settings = (sum: string, connect: unknown) => ({
   'POST /api/app/open': { ok: true }, 'GET /api/collect/status': COLLECT_DONE, 'GET /api/briefings': briefings(),
@@ -32,39 +32,76 @@ describe('설정 > 브리핑의 Claude 연결', () => {
     renderWithQuery(<Shell state={READY} />);
     await screen.findByText('요약 담당');
     await new Promise((r) => setTimeout(r, 60));
-    expect(labels()).toEqual(['시각', '항목 수', '휴장일 건너뛰기', '요약 담당']);
+    expect(labels()).toEqual(['시각', '항목 수', '휴장일 건너뛰기', '요약 담당', '수집기']);
     expect(api.mock.calls.some((c) => c[1] === '/api/connect')).toBe(false);
   });
 
-  it('Claude 예약 작업이면 수집기 줄 아래에 두 줄: 안 함 · 폴더 없음(단추 꺼짐) → 연결 → 만든 시각 · 폴더 경로', async () => {
+  it('Claude 예약 작업이면 수집기 줄 아래에 두 줄: 연결은 연결 파일만 만들고, 폴더는 사용자가 고른 것만 쓴다', async () => {
     let state: ConnectState = NONE;
-    const api = mockBridge({ ...settings('mcp', NONE), 'GET /api/connect': () => state, 'POST /api/connect': () => { state = MADE; return MADE; } });
+    const api = mockBridge({
+      ...settings('mcp', NONE), 'GET /api/connect': () => state,
+      'POST /api/connect': () => { state = { ...state, mcpb: MADE.mcpb }; return state; },
+      'POST /api/connect/folder': (body: unknown) => { state = { ...state, folder: { path: (body as { path: string }).path, made_at: MADE.folder.made_at } }; return state; },
+    });
     renderWithQuery(<Shell state={READY} />);
     await waitFor(() => expect(document.querySelector('#connect-state')?.textContent).toBe('안 함'));
     expect(labels()).toEqual(['시각', '항목 수', '휴장일 건너뛰기', '요약 담당', '수집기', 'Claude 연결', '예약 작업 폴더']);
     expect(document.querySelector('#connect-folder')?.textContent).toBe('없음');
+    expect(document.querySelector('#connect-pick')?.textContent).toBe('선택');
     expect((document.querySelector('#connect-copy') as HTMLButtonElement).disabled).toBe(true);
     expect((document.querySelector('#connect-open') as HTMLButtonElement).disabled).toBe(true);
+    // 연결: 연결 파일만. 폴더는 여전히 없다(앱이 자리를 정하지 않는다)
     fireEvent.click(document.querySelector('#connect-make') as HTMLButtonElement);
     await waitFor(() => expect(document.querySelector('#connect-state')?.textContent).toMatch(/^\d\d\/\d\d \d\d:\d\d 만듦$/));
     expect(api).toHaveBeenCalledWith('POST', '/api/connect', null);
-    expect(document.querySelector('#connect-folder')?.textContent).toBe(MADE.folder.path);
+    expect(document.querySelector('#connect-folder')?.textContent).toBe('없음');
+    // 선택: 폴더 고르기 창에서 취소하면 아무것도 보내지 않는다
+    const pickFolder = vi.fn(async (): Promise<string | null> => null);
+    window.pfa!.pickFolder = pickFolder;
+    fireEvent.click(document.querySelector('#connect-pick') as HTMLButtonElement);
+    await waitFor(() => expect(pickFolder).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(api.mock.calls.some((c) => c[1] === '/api/connect/folder')).toBe(false);
+    // 고르면 그 경로를 보내고, 줄에 그 경로와 `변경`
+    pickFolder.mockResolvedValue(MADE.folder.path);
+    fireEvent.click(document.querySelector('#connect-pick') as HTMLButtonElement);
+    await waitFor(() => expect(document.querySelector('#connect-folder')?.textContent).toBe(MADE.folder.path));
+    expect(api).toHaveBeenCalledWith('POST', '/api/connect/folder', { path: MADE.folder.path });
+    expect(document.querySelector('#connect-pick')?.textContent).toBe('변경');
     expect((document.querySelector('#connect-open') as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(document.querySelector('#connect-open') as HTMLButtonElement);
     await waitFor(() => expect(api).toHaveBeenCalledWith('POST', '/api/connect/folder/open', null));
   });
 
-  it('열지 못했으면 만든 시각 뒤에 그 사실만 상태값으로, 만들기가 실패하면 그 줄에 오류', async () => {
+  it('열지 못했으면 만든 시각 뒤에 그 사실만 상태값으로, 고른 폴더를 쓸 수 없으면 그 줄에 오류', async () => {
     mockBridge({ ...settings('mcp', { ...MADE, mcpb: { ...MADE.mcpb, opened: false } }) });
     renderWithQuery(<Shell state={READY} />);
     await waitFor(() => expect(document.querySelector('#connect-state')?.textContent).toMatch(/만듦 · 열지 못함$/));
     cleanup();
-    mockBridge({ ...settings('mcp', NONE), 'POST /api/connect': { status: 400, data: { error: '예약 작업 전용 폴더는 PFA 데이터 폴더 밖에 있어야 합니다' } } });
+    mockBridge({ ...settings('mcp', NONE), 'POST /api/connect/folder': { status: 400, data: { error: '다른 Claude 설정이 있는 폴더' } } });
+    window.pfa!.pickFolder = async () => 'C:\work\my-project';
     renderWithQuery(<Shell state={READY} />);
-    await waitFor(() => expect(document.querySelector('#connect-state')?.textContent).toBe('안 함'));
-    fireEvent.click(document.querySelector('#connect-make') as HTMLButtonElement);
-    expect((await screen.findByRole('alert')).textContent).toContain('데이터 폴더 밖');
-    expect(document.querySelector('#connect-state')?.textContent).toBe('안 함');
+    await waitFor(() => expect(document.querySelector('#connect-folder')?.textContent).toBe('없음'));
+    fireEvent.click(document.querySelector('#connect-pick') as HTMLButtonElement);
+    expect((await screen.findByRole('alert')).textContent).toBe('다른 Claude 설정이 있는 폴더');
+    expect(document.querySelector('#connect-folder')?.textContent).toBe('없음');
+  });
+
+  it('고른 폴더가 온전하지 않으면 그 줄에 상태값: 없어진 폴더는 열 수 없고, 변경으로 다시 고른다', async () => {
+    const withState = (state: NonNullable<ConnectState['folder']['state']>): ConnectState => ({ ...MADE, folder: { ...MADE.folder, state } });
+    for (const [state, text] of [['missing_folder', '폴더 없음'], ['missing_files', '연결 파일 없음'], ['foreign', '다른 Claude 설정 있음']] as const) {
+      mockBridge(settings('mcp', withState(state)));
+      renderWithQuery(<Shell state={READY} />);
+      await waitFor(() => expect(document.querySelector('#connect-folder-state')?.textContent).toBe(text));
+      expect(document.querySelector('#connect-folder')?.textContent).toBe(MADE.folder.path);
+      expect(document.querySelector('#connect-pick')?.textContent).toBe('변경');
+      expect((document.querySelector('#connect-open') as HTMLButtonElement).disabled).toBe(state === 'missing_folder');
+      cleanup();
+    }
+    mockBridge(settings('mcp', withState('ok')));
+    renderWithQuery(<Shell state={READY} />);
+    await waitFor(() => expect(document.querySelector('#connect-folder')?.textContent).toBe(MADE.folder.path));
+    expect(document.querySelector('#connect-folder-state')).toBeNull();
   });
 
   it('창이 앞에 오면 상태를 다시 읽는다', async () => {

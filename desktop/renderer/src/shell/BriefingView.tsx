@@ -14,7 +14,8 @@ import { api, qk } from '../api/client';
 import type { AppState, PipelineJob } from '../api/types';
 import { Doc } from '../briefing/Doc';
 import { ChannelTable } from '../components/ChannelReview';
-import { ErrorNote, Skeleton, useDelayed } from '../components/basics';
+import { ErrorNote, ProgressBar, Skeleton, useDelayed } from '../components/basics';
+import { jobProgress } from '../lib/jobs';
 import { buildReview, currentPicked, diffPicked, suggestPicked } from '../lib/review';
 import { currentRun, latestRun, runHref } from '../lib/runs';
 import { JobStatus } from './JobStatus';
@@ -80,6 +81,7 @@ function Progress({ job, idle, n, first }: { job: PipelineJob | null; idle: bool
     : done ? <i className="ico ico-check text-accent" aria-hidden="true" /> : <span className="dot off mr-0!" />);
   const reviewLine = first && <li><span className="mark">{mark(false, summarizing || afterReview)}</span>채널 확인</li>;
   return (
+    <>
     <ul className="prog mt-0! max-w-120" id="brief-progress" data-phase={job?.phase ?? 'idle'} role="status">
       {afterReview && reviewLine}
       <li>
@@ -95,6 +97,8 @@ function Progress({ job, idle, n, first }: { job: PipelineJob | null; idle: bool
         </li>
       )}
     </ul>
+    {job && <div className="mt-3 max-w-120"><ProgressBar id="brief-bar" {...jobProgress(job, n)} label={summarizing ? '요약' : '채널 글 읽기'} /></div>}
+    </>
   );
 }
 

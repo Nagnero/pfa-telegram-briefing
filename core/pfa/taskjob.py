@@ -6,7 +6,8 @@
 - 브리핑 시각은 한국 시간(schedule.KST)이라 PC 시간대가 달라도 같은 순간에 돌도록 PC 의 현지 시각으로 바꿔 등록한다.
 - 시험은 이름이 TEST_PREFIX 로 시작하는 작업만 쓴다. 실제 사용자의 작업(DEFAULT_NAME)을 시험에서 등록·삭제하지 않게
   `require_test_name` 으로 막을 수 있다.
-- 앱 서버·MCP 서버는 `sync_collector_task` 하나로 요약 담당·브리핑 시각에 작업을 맞춘다(mcp 면 등록, app 이면 삭제).
+- 앱 서버·MCP 서버는 `sync_collector_task` 하나로 브리핑 시각에 작업을 맞춘다. 요약 담당이 무엇이든 등록한다
+  (app 이면 수집기가 앱의 AI 로 요약까지 하고, mcp 면 요약 없는 브리핑을 저장한다: collector.py). 작업은 PFA 를 제거할 때 지워진다.
   시험(pytest·E2E)은 환경변수 PFA_TASKJOB=fake 로 가짜 등록기(<데이터 폴더>/fake-taskjob.json 에 기록)를 쓴다.
   시험 중(PYTEST_CURRENT_TEST·PFA_TEST_RUN)에 가짜 등록기 없이 TEST_PREFIX 가 아닌 이름으로 진짜 작업을 만지면 TaskError 로 막는다.
 """
@@ -33,7 +34,7 @@ FAKE_ENV = "PFA_TASKJOB"          # "fake" 면 sync_collector_task 가 작업 �
 FAKE_FILE = "fake-taskjob.json"
 TESTING_ENVS = ("PYTEST_CURRENT_TEST", "PFA_TEST_RUN")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-TIME_LIMIT = "PT30M"
+TIME_LIMIT = "PT1H"   # 글 읽기 + AI 요약(호출마다 최대 5분, 여러 번). 넘으면 작업 스케줄러가 끝낸다
 
 
 class TaskError(RuntimeError):
@@ -85,7 +86,7 @@ def build_xml(hhmm: str, data_dir: Path | str | None = None, fake_tg: bool = Fal
     exe, args, cwd = command(data_dir, fake_tg)
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>PFA 수집기: 브리핑 시각에 텔레그램 글을 모으고 요약 없는 브리핑을 저장합니다.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>PFA 수집기: PFA 가 꺼져 있어도 브리핑 시각에 텔레그램 글을 모아 브리핑을 저장합니다.</Description></RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
       <StartBoundary>{start.strftime("%Y-%m-%dT%H:%M:%S")}</StartBoundary>
@@ -244,18 +245,22 @@ def default_registrar(data_dir: Path | str):
 
 
 def sync_collector_task(st, data_dir: Path | str, *, restore: dict | None = None, registrar=None) -> str:
-    """요약 담당(저장소 settings.summarizer)과 브리핑 시각(brief_time)에 작업 스케줄러의 수집기 작업을 맞춘다.
-    mcp 면 브리핑 시각에 등록(이미 있으면 덮어씀), app 이면 지운다. 돌려주는 것: "registered" | "removed" | "none"(지울 것이 없었음).
-    앱 서버(요약 담당·브리핑 시각 저장)와 MCP 서버(update_briefing_settings·undo_change)가 같은 함수를 부른다.
-    실패하면 restore({설정 키: 이전 값, 값이 None 이면 키를 지움})를 저장소에 되돌리고 TaskError 를 던진다(호출자가 사용자에게 짧게 알린다)."""
+    """브리핑 시각(brief_time)에 작업 스케줄러의 수집기 작업을 맞춘다: 요약 담당이 무엇이든 그 시각에 등록한다(이미 있으면 덮어씀).
+    돌려주는 것: "registered" | "failed"(요약 담당이 app 인데 등록하지 못함).
+    앱 서버(요약 담당·브리핑 시각 저장, 앱을 열 때)와 MCP 서버(update_briefing_settings·set_summarizer·undo_change)가 같은 함수를 부른다.
+    요약 담당이 mcp 일 때 실패하면 restore({설정 키: 이전 값, 값이 None 이면 키를 지움})를 저장소에 되돌리고 TaskError 를 던진다
+    (수집기가 없으면 Claude 예약 작업이 읽을 브리핑이 생기지 않는다. 호출자가 사용자에게 짧게 알린다).
+    app 일 때 실패하면 기록만 남기고 설정은 그대로 둔다: 앱이 켜져 있을 때는 앱이 브리핑을 만들고, 설정의 수집기 줄이 `등록 안 됨`을 보인다."""
     from . import settings
+    who = schedule.read_summarizer(st)
     try:
         reg = registrar or default_registrar(data_dir)
-        if schedule.read_summarizer(st) == "mcp":
-            reg.register(settings.read_brief_settings(st)["time"], name=DEFAULT_NAME, data_dir=data_dir)
-            return "registered"
-        return "removed" if reg.unregister(DEFAULT_NAME) else "none"
+        reg.register(settings.read_brief_settings(st)["time"], name=DEFAULT_NAME, data_dir=data_dir)
+        return "registered"
     except Exception as e:
+        if who != "mcp":
+            log.warning("수집기 작업 등록 실패(요약 담당 %s: 설정은 그대로 둔다): %s", who, e)
+            return "failed"
         for k, v in (restore or {}).items():
             try:
                 if v is None:   # 원래 값이 없었다(설정 키가 없던 상태): 키를 지워 그 상태로 돌린다

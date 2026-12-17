@@ -9,6 +9,12 @@ export function jobText(job: PipelineJob): { title: string; count: string | null
   return { title, count: job.total ? `${job.done} / ${job.total}곳` : null };
 }
 
+/** 진행 막대 값: 읽기는 채널 수, 요약은 호출 수. 전체를 모르면 max 0(움직이기만 하는 막대). */
+export function jobProgress(job: PipelineJob, fallbackTotal = 0): { value: number; max: number } {
+  if (job.phase === 'summarize') return { value: job.step_done ?? 0, max: job.step_total ?? 0 };
+  return { value: job.done, max: job.total || fallbackTotal };
+}
+
 /** 작업이 없을 때 화면 위에 보이는 상태값. 없으면 null.
  *  - 브리핑: 새 글 0건이라 만들지 않았으면 '새 글 없음 · 14:02'
  *  - 둘 다: 지난 브리핑 뒤로 저장된 글이 있으면 '새 글 23건'

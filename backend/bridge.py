@@ -142,7 +142,7 @@ async def run(out: TextIO | None = None) -> None:
 def bind_children_to_self() -> None:
     """Windows 작업 개체(KILL_ON_JOB_CLOSE | BREAKAWAY_OK)에 이 프로그램을 넣는다. 이후 만드는 하위 프로그램도 같은 작업에
     들어가므로, 이 프로그램이 끝나는 순간(정상 종료·강제 종료·충돌) 운영체제가 모두 끝낸다.
-    AI 로그인 CLI 와 설치 창만 이 작업 밖에서 띄운다(winjob: 로그인 때 CLI 가 연 브라우저는 PFA 를 닫아도 남는다)."""
+    AI 로그인 CLI 와 설치 명령(창 없이 돈다)만 이 작업 밖에서 띄운다(winjob: 로그인 때 CLI 가 연 브라우저는 PFA 를 닫아도 남는다)."""
     import winjob
     winjob.bind_self()
 

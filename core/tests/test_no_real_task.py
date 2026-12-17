@@ -38,19 +38,20 @@ def test_real_default_name_refused_during_tests(tmp_path, monkeypatch):
     assert st.get("summarizer") == "mcp"                      # restore 를 주지 않았으므로 그대로
 
 
-def test_sync_registers_removes_and_reregisters_with_fake(tmp_path):
+def test_sync_registers_for_both_summarizers_and_reregisters_with_fake(tmp_path):
+    """요약 담당이 무엇이든 수집기를 브리핑 시각에 등록한다(app 이면 수집기가 요약까지 한다). 지우는 것은 PFA 제거뿐이다."""
     st = _store(tmp_path)
     reg = taskjob.FakeRegistrar(tmp_path)
-    assert taskjob.sync_collector_task(st, tmp_path) == "none" and not reg.exists()          # 기본 app: 아무것도 없다
-    st.put("summarizer", "mcp")
-    assert taskjob.sync_collector_task(st, tmp_path) == "registered"
+    assert not reg.exists()
+    assert taskjob.sync_collector_task(st, tmp_path) == "registered"                          # 기본 app
     got = reg.get()
     assert {k: got[k] for k in ("time", "data_dir")} == {"time": "07:00", "data_dir": str(tmp_path)} and got["command"][0].endswith("pythonw.exe")
+    st.put("summarizer", "mcp")
+    assert taskjob.sync_collector_task(st, tmp_path) == "registered" and reg.get() == got     # 담당이 바뀌어도 같은 작업
     st.put("brief_time", "08:30")
     assert taskjob.sync_collector_task(st, tmp_path) == "registered" and reg.get()["time"] == "08:30"
     st.put("summarizer", "app")
-    assert taskjob.sync_collector_task(st, tmp_path) == "removed" and not reg.exists()
-    assert taskjob.sync_collector_task(st, tmp_path) == "none"
+    assert taskjob.sync_collector_task(st, tmp_path) == "registered" and reg.get()["time"] == "08:30"
 
 
 def test_sync_failure_restores_settings(tmp_path):
@@ -68,7 +69,25 @@ def test_sync_failure_restores_settings(tmp_path):
     with pytest.raises(taskjob.TaskError):
         taskjob.sync_collector_task(st, tmp_path, restore={"brief_time": "07:00"}, registrar=Boom())
     assert st.get("brief_time") == "07:00" and st.get("summarizer") == "mcp"
-    st.put("summarizer", "app")
+
+    class Odd(Boom):
+        def register(self, *a, **k):
+            raise OSError("access denied")
     with pytest.raises(taskjob.TaskError):                     # 일반 예외도 TaskError 로
-        taskjob.sync_collector_task(st, tmp_path, restore={"summarizer": "mcp"}, registrar=Boom())
-    assert st.get("summarizer") == "mcp"
+        taskjob.sync_collector_task(st, tmp_path, restore={"brief_time": "06:00"}, registrar=Odd())
+    assert st.get("brief_time") == "06:00"
+
+
+def test_sync_failure_in_app_mode_keeps_settings(tmp_path):
+    """요약 담당이 app 이면 수집기는 앱이 꺼져 있을 때를 위한 것이다: 등록하지 못해도 설정을 되돌리지 않고 "failed" 만 알린다."""
+    st = _store(tmp_path)
+    st.put("brief_time", "09:00")
+
+    class Boom:
+        def register(self, *a, **k):
+            raise taskjob.TaskError("schtasks 실패")
+    assert taskjob.sync_collector_task(st, tmp_path, restore={"brief_time": "07:00"}, registrar=Boom()) == "failed"
+    assert st.get("brief_time") == "09:00"
+    st.put("summarizer", "app")                                # mcp → app 으로 바꾼 직후도 같다
+    assert taskjob.sync_collector_task(st, tmp_path, restore={"summarizer": "mcp"}, registrar=Boom()) == "failed"
+    assert st.get("summarizer") == "app"

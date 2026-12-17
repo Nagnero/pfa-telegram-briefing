@@ -250,6 +250,11 @@
   .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--line-2); border-top-color: var(--text-2); animation: sp 0.9s linear infinite; flex: none; display: inline-block; }
   @keyframes sp { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  .pbar { display: block; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; position: relative; }
+  .pbar > i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width .4s ease; }
+  .pbar.ind > i { position: absolute; left: -30%; width: 30%; animation: pb 1.4s ease-in-out infinite; }
+  @keyframes pb { to { left: 100%; } }
+  @media (prefers-reduced-motion: reduce) { .pbar > i { transition: none; } .pbar.ind > i { animation: none; left: 0; width: 100%; opacity: .45; } }
 
   /* ───────── 첫 실행 ───────── */
   .ob { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; }
@@ -270,7 +275,8 @@
   button.st:hover:not(:disabled) { color: var(--text); }
   .ob-steps small { display: block; font-weight: 400; font-size: 12.5px; color: var(--text-3); }
   .ob-main { padding: 48px 56px 0; display: flex; flex-direction: column; min-width: 0; overflow: auto; }
-  .ob-main > .in { max-width: 860px; width: 100%; flex: 1; display: flex; flex-direction: column; }
+  .ob-main > .in { max-width: 860px; width: 100%; flex: 1 0 auto; display: flex; flex-direction: column; } /* 줄어들지 않게: 줄어들면 넘친 내용 위로 아래 줄이 겹친다 */
+  .ob-main > .in > :has(+ .ob-foot) { margin-bottom: 28px; }
   .ob-main h1 { font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.5; }
   .ob-main h1:focus { outline: none; }
   .ob-main .lead { margin-top: 8px; color: var(--text-2); font-size: 15px; max-width: 600px; line-height: 1.65; }
@@ -514,6 +520,7 @@
   .q-tag { font-size: 11.5px; font-weight: 600; color: var(--accent); }
 
   /* 위 막대의 상태값(작업이 없을 때) */
+  .wait .pbar { width: 72px; flex: none; }
   .bar-stat { font-size: 13px; color: var(--text-2); white-space: nowrap; }
 
   /* 시각 고르기(브라우저 기본 시각 칸 대신) */

@@ -1,12 +1,17 @@
 // AI 연결 줄 목록(카드 대신 줄). full 이면 설정 화면용으로 '브리핑에 사용' 스위치, 기본 AI 고르기, 로그아웃을 더 보인다.
+// 로그인은 이 PC 의 것을 그대로 쓴다(pc_login): 이미 로그인돼 있으면 로그인 단추 없이 바로 쓰고, PC 의 로그인을 푸는 로그아웃 단추는 두지 않는다.
+// 설치는 앱 안에서 돈다: 누르면 그 줄에 진행 막대·설치 출력의 마지막 줄·걸린 시간이 보이고, 끝나면 저절로 다시 확인해 로그인 단추로 넘어간다.
 // 로그인이 끝나면 연결 시험은 저절로 돈다. 시험 단추는 시험 전(모델을 바꾼 뒤)·실패 때만 보인다.
 // 순서는 줄 순서로 드러나므로 첫 실행에서는 표시하지 않는다.
 import { useState, type FormEvent } from 'react';
 import type { LlmJob, Provider } from '../api/types';
 import { fmtDate } from '../lib/format';
 import { CUSTOM_MODEL, isRunning, jobError, modelOf, phaseOf } from '../lib/llm';
-import { ConfirmDialog, CopyButton, ErrorNote, ExtLink, Skeleton, Switch, useDelayed } from './basics';
+import { ConfirmDialog, CopyButton, ErrorNote, ExtLink, ProgressBar, Skeleton, Switch, useDelayed } from './basics';
 import type { Llm } from './useLlm';
+
+/** 걸린 시간 '0:42' */
+const elapsed = (sec: number): string => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 
 function statusLine(p: Provider, llm: Llm, login: LlmJob | null, install: LlmJob | null): { dot: string; text: string } {
   const phase = phaseOf(p);
@@ -122,6 +127,9 @@ function Row({ p, llm, isFirst, full, many }: { p: Provider; llm: Llm; isFirst: 
           {phase === 'signin' && !loggingIn && (
             <button type="button" className="btn" data-act="login" onClick={() => llm.login(p.id)}>로그인</button>
           )}
+          {installing && (
+            <button type="button" className="btn" data-act="cancel-install" onClick={() => llm.cancelInstall(p.id)}>취소</button>
+          )}
           {loggingIn && (
             <>
               {login?.url && <ExtLink href={login.url}>브라우저 열기</ExtLink>}
@@ -133,7 +141,7 @@ function Row({ p, llm, isFirst, full, many }: { p: Provider; llm: Llm; isFirst: 
               연결 시험
             </button>
           )}
-          {full && signed && (
+          {full && signed && !p.pc_login && (
             <button type="button" className="btn" data-act="logout" onClick={() => setAskOut(true)}>로그아웃</button>
           )}
           {full && signed && (
@@ -146,7 +154,16 @@ function Row({ p, llm, isFirst, full, many }: { p: Provider; llm: Llm; isFirst: 
       </div>
       {(phase === 'missing' || signed || loggingIn || jobErr || p.status_error) && (
         <div className="srow-sub">
-          {phase === 'missing' && inst.command && (
+          {installing && install && (
+            <div className="flex flex-col gap-2" data-install="running" role="status">
+              <ProgressBar label={`${p.name} 설치`} />
+              <span className="wait num">
+                <span className="min-w-0 break-all" data-install-line>{install.line || '설치 시작'}</span>
+                <span className="t3">{elapsed(install.seconds)}</span>
+              </span>
+            </div>
+          )}
+          {phase === 'missing' && !installing && inst.command && (
             <div className="cmd">설치 명령 <code>{inst.command}</code><CopyButton text={inst.command} label={`${p.name} 설치 명령`} /></div>
           )}
           {loggingIn && login && <LoginPending p={p} job={login} llm={llm} />}

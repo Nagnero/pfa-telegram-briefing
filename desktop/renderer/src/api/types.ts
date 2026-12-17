@@ -119,10 +119,12 @@ export interface Provider {
   custom_model_allowed?: boolean;
   status_error?: string | null;
   test: LlmTest | null;
+  /** true = 이 PC 의 로그인을 그대로 쓰는 중(PFA 에서 로그아웃하지 않는다). 없거나 false = PFA 전용 계정 폴더 */
+  pc_login?: boolean;
   install?: { command?: string | null; url?: string | null; note?: string | null };
 }
 
-export type LlmJobState = 'running' | 'done' | 'failed' | 'timeout' | 'cancelled' | 'closed';
+export type LlmJobState = 'running' | 'done' | 'failed' | 'timeout' | 'cancelled';
 
 /** 로그인·설치 한 번(API.md 5절). 로그인은 창 없이, 설치는 보이는 창에서 돈다. */
 export interface LlmJob {
@@ -133,6 +135,8 @@ export interface LlmJob {
   hint: string | null;
   code_input: boolean;
   seconds: number;
+  /** 설치가 도는 동안: 설치 출력의 마지막 줄 */
+  line?: string | null;
 }
 
 export type LlmJobs = Record<string, { login: LlmJob | null; install: LlmJob | null }>;
@@ -209,10 +213,11 @@ export interface RunRef {
 
 /** 요약 담당: app = 앱이 AI 로 요약, mcp = Claude 예약 작업이 MCP 로 요약 */
 export type Summarizer = 'app' | 'mcp';
-/** Claude 연결: .mcpb 를 만든 시각(없으면 아직 안 함)·열었는지(false = 연결 프로그램이 없어 열지 못함), 예약 작업 전용 폴더 경로(없으면 아직 안 만듦) */
+/** Claude 연결: .mcpb 를 만든 시각(없으면 아직 안 함)·열었는지(false = 연결 프로그램이 없어 열지 못함), 사용자가 고른 예약 작업 폴더 경로(없으면 아직 고르지 않음) */
 export interface ConnectState {
   mcpb: { made_at: string | null; opened: boolean | null };
-  folder: { path: string | null; made_at: string | null };
+  /** state: 고른 폴더가 지금 어떤가(고르지 않았으면 null). ok 가 아니면 그 줄에 상태값을 보인다 */
+  folder: { path: string | null; made_at: string | null; state?: 'ok' | 'missing_folder' | 'missing_files' | 'foreign' | null };
 }
 /** 수집기(작업 스케줄러 작업) 상태. registered null = 확인하지 못함. last.result = 수집기 종료 이름 */
 export interface CollectorState {

@@ -566,12 +566,12 @@ def test_get_briefing_reports_settings_changed_since_previous_briefing(data):
 def test_open_settings_uses_injected_launcher(data):
     seen = []
     s = M.Session(data, opener=seen.append)
-    for screen in ("telegram", "ai", "notify"):
+    for screen in ("telegram", "ai", "notify", "briefing"):
         r = s.ok("open_settings", screen=screen)
         assert r["launched"]
-    assert seen == ["telegram", "ai", "notify"]
+    assert seen == ["telegram", "ai", "notify", "briefing"]
     _, err, _ = s.call("open_settings", screen="https://evil.example")      # 허용 목록 밖
-    assert err and seen == ["telegram", "ai", "notify"]
+    assert err and seen == ["telegram", "ai", "notify", "briefing"]
 
     def boom(_screen):
         raise FileNotFoundError("PFA 앱이 설치되어 있지 않습니다")

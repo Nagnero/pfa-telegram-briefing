@@ -24,7 +24,10 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
   const seen = [];
   const snap = async (win, name) => { seen.push(await win.evaluate(() => document.body.innerText).catch(() => '')); return shot(win, name); };
   const focus = (win) => win.evaluate(() => window.dispatchEvent(new Event('focus')));
-  const REAL_FOLDER = path.join(process.env.LOCALAPPDATA || '', 'PFA-claude');
+  const REAL_FOLDER = path.join(process.env.LOCALAPPDATA || '', 'PFA-claude'); // 예전 기본 자리: 이제 앱이 만들지 않는다
+  const PICK = env.PFA_E2E_PICK_FOLDER;
+  fs.mkdirSync(PICK, { recursive: true });
+  fs.writeFileSync(path.join(PICK, 'keep.txt'), 'x');
   const realBefore = L.fileFingerprint(REAL_FOLDER);
   const FOPEN = path.join(DATA, 'fake-open.jsonl');
   const fakeOpened = () => (fs.existsSync(FOPEN) ? fs.readFileSync(FOPEN, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l).path) : []);
@@ -95,7 +98,7 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
     check('mcpfirst.ai-step-mcp-enables-next', (await win.innerText('.ob-foot')).trim() === '계속' && !(await win.isDisabled('#ai-next')));
     await sleep(600);
     check('mcpfirst.ai-step-task-registered-same-save', (await api(win, 'GET', '/api/settings/summarizer')).data.value === 'mcp' && !!tasks()['PFA-collector'], tasks());
-    // ── Claude 연결: 요약 담당 줄 아래 두 줄. 연결 → .mcpb·전용 폴더가 만들어지고 .mcpb 를 연다(시험에서는 가짜 열기) ──
+    // ── Claude 연결: 요약 담당 줄 아래 두 줄. 연결 → .mcpb 만 만들어 연다(시험에서는 가짜 열기). 예약 작업 폴더는 사용자가 고른 뒤에만 생긴다 ──
     await win.waitForFunction(() => document.querySelector('#connect-state')?.innerText === '안 함', null, { timeout: 15_000 });
     const crow = await win.evaluate(() => Array.from(document.querySelectorAll('.ob-main .srow .l b')).map((b) => b.textContent).slice(0, 3));
     check('mcpfirst.connect-rows-under-summarizer-in-ai-step', crow.join() === '요약 담당,Claude 연결,예약 작업 폴더'
@@ -104,12 +107,18 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
     await win.click('#connect-make');
     await win.waitForFunction(() => /^\d\d\/\d\d \d\d:\d\d 만듦$/.test(document.querySelector('#connect-state').innerText), null, { timeout: 20_000 });
     const mcpbFile = path.join(DATA, 'connect', 'pfa.mcpb');
-    check('mcpfirst.connect-made-both-outputs-fake-open', fs.existsSync(mcpbFile) && fs.existsSync(path.join(env.PFA_TASK_FOLDER, '.mcp.json'))
-      && fs.existsSync(path.join(env.PFA_TASK_FOLDER, '.claude', 'settings.json')) && JSON.stringify(fakeOpened()) === JSON.stringify([mcpbFile]), { opened: fakeOpened() });
-    check('mcpfirst.connect-folder-row-shows-path', (await win.innerText('#connect-folder')) === env.PFA_TASK_FOLDER && !(await win.isDisabled('#connect-open')) && !(await win.isDisabled('#connect-copy')), await win.innerText('#connect-folder'));
+    check('mcpfirst.connect-makes-bundle-only-fake-open', fs.existsSync(mcpbFile) && !fs.existsSync(path.join(PICK, '.mcp.json'))
+      && JSON.stringify(fakeOpened()) === JSON.stringify([mcpbFile]), { opened: fakeOpened() });
+    check('mcpfirst.connect-folder-still-none-until-picked', (await win.innerText('#connect-folder')) === '없음' && (await win.innerText('#connect-pick')) === '선택'
+      && (await win.isDisabled('#connect-open')), await win.innerText('#connect-folder'));
+    await win.click('#connect-pick'); // 시험: 폴더 고르기 창 대신 PFA_E2E_PICK_FOLDER 를 고른 것으로
+    await win.waitForFunction((t) => document.querySelector('#connect-folder').innerText === t, PICK, { timeout: 20_000 });
+    check('mcpfirst.picked-folder-gets-two-files-only', fs.existsSync(path.join(PICK, '.mcp.json')) && fs.existsSync(path.join(PICK, '.claude', 'settings.json'))
+      && fs.readFileSync(path.join(PICK, 'keep.txt'), 'utf8') === 'x' && (await win.innerText('#connect-pick')) === '변경', fs.readdirSync(PICK));
+    check('mcpfirst.connect-folder-row-shows-path', (await win.innerText('#connect-folder')) === PICK && !(await win.isDisabled('#connect-open')) && !(await win.isDisabled('#connect-copy')), await win.innerText('#connect-folder'));
     await win.click('#connect-open');
     await sleep(600);
-    check('mcpfirst.connect-folder-open-is-fake', fakeOpened().at(-1) === env.PFA_TASK_FOLDER, fakeOpened());
+    check('mcpfirst.connect-folder-open-is-fake', fakeOpened().at(-1) === PICK, fakeOpened());
     await snap(win, 'mcpfirst-ai-connected-1280-light');
     await win.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     await snap(win, 'mcpfirst-ai-connected-1280-dark');
@@ -177,13 +186,25 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
     await win.waitForFunction(() => document.querySelector('#collector-state').innerText.length > 0, null, { timeout: 15_000 });
     const rowText = await win.evaluate(() => { const s = document.querySelector('#collector-state'); const r = s.closest('.srow'); return { label: r.querySelector('.l').innerText.trim(), value: s.innerText, cls: r.className }; });
     const sl = await win.locator('#set-brief .srow .l b').allInnerTexts();
-    check('mcpfirst.settings-connect-rows-under-collector', sl.slice(-3).join() === '수집기,Claude 연결,예약 작업 폴더' && /만듦$/.test(await win.innerText('#connect-state')) && (await win.innerText('#connect-folder')) === env.PFA_TASK_FOLDER, sl);
+    check('mcpfirst.settings-connect-rows-under-collector', sl.slice(-3).join() === '수집기,Claude 연결,예약 작업 폴더' && /만듦$/.test(await win.innerText('#connect-state')) && (await win.innerText('#connect-folder')) === PICK, sl);
+    // 실제 코어: 고른 폴더를 밖에서 옮기면(지운 것과 같다) 그 줄에 '폴더 없음'. 되돌리면 다시 상태값이 없어진다
+    fs.renameSync(PICK, PICK + '-moved');
+    await sleep(3200);
+    await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await win.waitForFunction(() => document.querySelector('#connect-folder-state')?.innerText === '폴더 없음', null, { timeout: 15_000 }).catch(() => {});
+    check('mcpfirst.settings-folder-gone-shows-state', (await win.locator('#connect-folder-state').innerText().catch(() => '')) === '폴더 없음' && (await win.isDisabled('#connect-open')));
+    fs.renameSync(PICK + '-moved', PICK);
+    await sleep(3200);
+    await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await win.waitForFunction(() => !document.querySelector('#connect-folder-state'), null, { timeout: 15_000 }).catch(() => {});
+    check('mcpfirst.settings-folder-back-clears-state', (await win.locator('#connect-folder-state').count()) === 0 && !(await win.isDisabled('#connect-open')));
     check('mcpfirst.settings-collector-row-registered-not-run', rowText.label === '수집기' && rowText.value === '등록됨 · 아직 안 돎' && rowText.cls === 'srow', rowText);
     await snap(win, 'mcpfirst-settings-collector-1280-light');
     await win.locator('#summarizer button[data-v="app"]').click();
     await win.waitForFunction(() => document.querySelector('#summarizer button[data-v="app"]').getAttribute('aria-checked') === 'true');
     await sleep(600);
-    check('mcpfirst.settings-collector-row-hidden-for-app', (await win.locator('#collector-state').count()) === 0 && !('PFA-collector' in tasks()), tasks());
+    // 앱으로 돌려도 수집기 줄과 작업은 남는다(앱이 꺼져 있을 때 수집기가 요약까지 한다)
+    check('mcpfirst.settings-collector-row-stays-for-app', (await win.innerText('#collector-state').catch(() => '')) === '등록됨 · 아직 안 돎' && 'PFA-collector' in tasks(), tasks());
     check('mcpfirst.settings-connect-rows-hidden-for-app', (await win.locator('#connect-state').count()) === 0 && (await win.locator('#connect-folder').count()) === 0);
     check('mcpfirst.console-errors-zero', errors.length === 0, errors);
     const tree = L.processTree(a.pid);
@@ -202,7 +223,7 @@ async function run({ check, shot, sleep, setSize, waitScreen, BANNED }) {
     await sleep(500);
     fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     check('mcpfirst.real-task-folder-untouched', L.fileFingerprint(REAL_FOLDER) === realBefore, { before: realBefore, after: L.fileFingerprint(REAL_FOLDER) });
-    fs.rmSync(env.PFA_TASK_FOLDER, { recursive: true, force: true });
+    fs.rmSync(PICK, { recursive: true, force: true });
     check('mcpfirst.cleanup.temp-data-removed', !fs.existsSync(DATA), DATA);
   }
 }

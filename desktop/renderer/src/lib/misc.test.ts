@@ -77,10 +77,16 @@ describe('AI 연결 판정', () => {
     const next = { claude: { login: job('done'), install: null }, codex: { login: job('cancelled'), install: job('done', { kind: 'install' }) } };
     expect(finishedJobs(prev, next)).toEqual(['claude', 'codex']);
     expect(finishedJobs(next, next)).toEqual([]); // 이미 끝난 것은 다시 세지 않는다
+    // 실패로 끝난 설치도 다시 확인한다(실패해도 실행 파일이 남았을 수 있다). 실패한 로그인·취소한 설치는 아니다
+    const failed = { claude: { login: job('failed'), install: null }, codex: { login: job('running'), install: job('failed', { kind: 'install' }) } };
+    expect(finishedJobs(prev, failed)).toEqual(['codex']);
+    expect(finishedJobs(prev, failed, true)).toEqual([]); // 실패한 설치 뒤에는 연결 시험을 저절로 돌리지 않는다
+    expect(finishedJobs(prev, next, true)).toEqual(['claude', 'codex']);
+    expect(finishedJobs(prev, { codex: { login: job('running'), install: job('cancelled', { kind: 'install' }) } })).toEqual([]);
   });
-  it('화면에 남길 작업 오류: 실패·시간 초과·창 닫힘만', () => {
+  it('화면에 남길 작업 오류: 실패·시간 초과만', () => {
     expect(jobError(job('timeout', { error: '10분 안에 끝나지 않아 멈췄습니다.' }))).toMatch(/10분/);
-    expect(jobError(job('closed', { error: '설치 창이 닫혔습니다.' }))).toMatch(/닫혔/);
+    expect(jobError(job('failed', { error: '설치 실패 (연결할 수 없습니다.)' }))).toMatch(/설치 실패/);
     expect(jobError(job('failed'))).toBeTruthy();
     expect(jobError(job('cancelled'))).toBeNull();
     expect(jobError(job('done'))).toBeNull();
