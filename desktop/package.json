@@ -1,7 +1,7 @@
 {
-  "name": "pfa-desktop",
+  "name": "pfa",
   "productName": "PFA",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "PFA desktop shell: shows the React renderer (renderer/dist) and talks to the Python core over pipes (no local server).",
   "main": "main.js",
